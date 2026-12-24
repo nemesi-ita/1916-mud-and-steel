@@ -236,7 +236,7 @@ func _splat()->void:
 func stain(x:float,z:float,r:float,burn:float,blood:float,fresh:=0.0,asp:=1.0,rot:=99.0)->void: stq.append([x,z,r,rot if rot<90 else randf()*6.28,burn,blood,fresh,asp])
 func _terrain()->void:
 	img=Image.create_from_data(GX,GZ,false,Image.FORMAT_RF,H.to_byte_array());hmap=ImageTexture.create_from_image(img);var g:Dictionary=sc.ground
-	tmat=ShaderMaterial.new();tmat.shader=load("res://shaders/terrain.gdshader");var base:="burned_ground_01" if g.snow>.3 else "brown_mud_03";var top:="snow_02" if g.snow>.3 else "sparse_grass"
+	tmat=ShaderMaterial.new();tmat.shader=shd("terrain",Q.i>1);var base:="burned_ground_01" if g.snow>.3 else "brown_mud_03";var top:="snow_02" if g.snow>.3 else "sparse_grass"
 	for e in [["hmap",hmap],["splat",vp.get_texture()],["ta",_t(base+"_d")],["na",_t(base+"_n")],["ma",_t(base+"_m")],["tb",_t(top+"_d")],["nb",_t(top+"_n")],["mb",_t(top+"_m")],["tc",_t("brown_mud_rocks_01_d")],["nc",_t("brown_mud_rocks_01_n")],["mc3",_t("brown_mud_rocks_01_m")],["tw",_t("excavated_soil_wall_d")],["nw",_t("excavated_soil_wall_n")],["mw",_t("excavated_soil_wall_m")],["chalk",g.chalk],["grass",g.grass],["snow",g.snow],["wet",g.wet],["rain",1.0 if sc.get("weather","")=="drizzle" else 0.0]]: tmat.set_shader_parameter(e[0],e[1])
 	tmat.set_shader_parameter("det",1 if Q.i>1 else 0)
 	# da alta in su il suolo sotto i piedi ha una maglia di dodici centimetri
@@ -261,6 +261,24 @@ func _wlev()->void:
 				var o:=I.get_pixel(i,j)
 				if d<1.0: I.set_pixel(i,j,Color(maxf(o.r,q[3]),maxf(o.g,smoothstep(.85,.6,d)),0))
 	tmat.set_shader_parameter("wlev",ImageTexture.create_from_image(I))
+# lo stesso shader compilato con il dettaglio acceso o spento: in bassa e media i rami in piu' spariscono davvero
+static var shc:={}
+static func shd(n:String,hi:bool)->Shader:
+	var k:=n+str(hi)
+	if not shc.has(k):
+		var s:=Shader.new()
+		s.code=load("res://shaders/%s.gdshader"%n).code.replace("uniform int det=0;","const int det=%d;"%int(hi)).replace("uniform int det = 0;","const int det=%d;"%int(hi))
+		shc[k]=s
+	return shc[k]
+# uno shader compilato per ogni tipo di oggetto: niente scelte pixel per pixel
+static func _kind(m:ShaderMaterial,k:int)->void:
+	var n:="prop%d"%k
+	if not shc.has(n):
+		var s:=Shader.new()
+		s.code=load("res://shaders/prop.gdshader").code.replace("uniform int kind=0;","const int kind=%d;"%k)
+		shc[n]=s
+	m.shader=shc[n]
+	m.set_meta("kind",k)
 func _t(n:String)->Texture2D: return load("res://tex/%s.webp"%n)
 func _plane(n:int)->ArrayMesh:
 	var P:=PackedVector3Array();var I:=PackedInt32Array();var s:=20.0/n
@@ -278,8 +296,8 @@ func _geo(i:int)->ArrayMesh:
 	if g.u!=null: var st:=SurfaceTool.new();st.create_from(m,0);st.generate_tangents();m=st.commit()
 	return m
 func _mat(d:Dictionary,kind:String)->Material:
-	if d.r<.1: var w:=ShaderMaterial.new();w.shader=load("res://shaders/water.gdshader");w.set_shader_parameter("splat",vp.get_texture());w.set_shader_parameter("hmap",hmap);w.set_shader_parameter("det",1 if Q.i>1 else 0);w.set_shader_parameter("sky",Vector3(Color(sc.look.fog).r,Color(sc.look.fog).g,Color(sc.look.fog).b)*1.1);w.set_shader_parameter("rain",1.0 if sc.get("weather","")=="drizzle" else 0.0);return w
-	var m:=ShaderMaterial.new();m.shader=load("res://shaders/prop.gdshader");var n:String=d.map;m.set_shader_parameter("hmap",hmap);m.set_shader_parameter("kind",{"wattle":1,"bag":2,"plank":3,"iron":4}.get(kind,0))
+	if d.r<.1: var w:=ShaderMaterial.new();w.shader=shd("water",Q.i>1);w.set_shader_parameter("splat",vp.get_texture());w.set_shader_parameter("hmap",hmap);w.set_shader_parameter("det",1 if Q.i>1 else 0);w.set_shader_parameter("sky",Vector3(Color(sc.look.fog).r,Color(sc.look.fog).g,Color(sc.look.fog).b)*1.1);w.set_shader_parameter("rain",1.0 if sc.get("weather","")=="drizzle" else 0.0);return w
+	var m:=ShaderMaterial.new();var n:String=d.map;m.set_shader_parameter("hmap",hmap);_kind(m,{"wattle":1,"bag":2,"plank":3,"iron":4}.get(kind,0))
 	if kind=="wattle": n="bark_brown_02"
 	m.set_shader_parameter("tint",Vector3(d.c[0],d.c[1],d.c[2]));m.set_shader_parameter("flat_tex",n=="");m.set_shader_parameter("metal",d.m);m.set_shader_parameter("wet",clampf(sc.ground.wet,0,.8));m.set_shader_parameter("snow",sc.ground.snow*1.6 if kind!="duck" else 0.0);var mc:=Color(sc.ground.mud).srgb_to_linear();m.set_shader_parameter("mud",Vector3(mc.r,mc.g,mc.b)*.55);m.set_shader_parameter("dirt",.55 if kind=="duck" else .34);m.set_shader_parameter("rep",Vector2.ONE*d.rep)
 	if kind=="wattle": m.set_shader_parameter("tint",Vector3(1.05,.92,.74));m.set_shader_parameter("dirt",.30)
@@ -306,7 +324,7 @@ func _multi1(mesh:Mesh,mat:Material,buf:PackedFloat32Array,n:int,o:Dictionary)->
 	if o.dyn:
 		var P:=PackedVector3Array();var bb:=AABB(Vector3(buf[3],buf[7],buf[11]),Vector3.ZERO)
 		for k in n: var p:=Vector3(buf[k*12+3],buf[k*12+7],buf[k*12+11]);P.append(p);bb=bb.expand(p)
-		dyn.append({"mm":mm,"p":P,"bb":bb,"k":o.k,"kind":o.kind,"settle":o.settle,"wr":mesh.get_aabb().size.x*.5 if mat is ShaderMaterial and (mat as ShaderMaterial).shader.resource_path.ends_with("water.gdshader") else 0.0})
+		dyn.append({"mm":mm,"p":P,"bb":bb,"k":o.k,"kind":o.kind,"settle":o.settle,"wr":mesh.get_aabb().size.x*.5 if mat is ShaderMaterial and (mat as ShaderMaterial).shader==shd("water",Q.i>1) else 0.0})
 		if dyn[-1].wr>0:
 			for k in n:
 				pools.append([buf[k*12+3],buf[k*12+11],dyn[-1].wr*Vector3(buf[k*12],buf[k*12+4],buf[k*12+8]).length(),buf[k*12+7]])
@@ -570,12 +588,12 @@ func _props()->void:
 			if kind=="bag": me=_plump(bag);var bm:StandardMaterial3D=bag.surface_get_material(0);ma.set_shader_parameter("flat_tex",false);ma.set_shader_parameter("td",bm.albedo_texture);ma.set_shader_parameter("tn",bm.normal_texture);ma.set_shader_parameter("tm",_t("hessian_230_m"));ma.set_shader_parameter("rep",Vector2.ONE);ma.set_shader_parameter("slide",0.0);ma.set_shader_parameter("tint",Vector3(1.15,1.05,.84) if sc.ground.chalk>.5 else Vector3(.92,.84,.66))
 			if kind=="" and i.mat.map=="bark_brown_02" and Q.i>1 and _slice(J.geo[i.g].p).size()>=70*12:
 				me=_snag(me)
-				ma.set_shader_parameter("kind",5)
+				_kind(ma,5)
 			if kind=="" and Q.i>1 and far_t: me=_fartree(me)
 			if kind=="wattle" and Q.i>1:
 				if meshes.has("wattle"): me=meshes["wattle"]
 				else: me=_wattle()
-				ma.set_shader_parameter("kind",6)
+				_kind(ma,6)
 			mk[key]=[me,ma];if kind!="": meshes[kind]=me;mats_kind[kind]=ma
 		_multi(mk[key][0],mk[key][1],_slice(i.x).to_float32_array(),i.n,i)
 	for m in J.models:

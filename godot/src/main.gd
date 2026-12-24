@@ -1,7 +1,7 @@
 extends Node
 # Menu, impostazioni, interfaccia e ciclo delle partite
 const SCN:=[["somme_uk","La Somme","Impero britannico","1° luglio 1916, ore 7:30. Bosco di Thiepval, il primo assalto."],["somme_de","La Somme","Impero tedesco","1° luglio, sera. Schwaben Redoubt, il contrattacco."],["verdun_de","Verdun","Impero tedesco","21 febbraio 1916. Bosco di Caures, neve e fanteria d’assalto."],["verdun_fr","Verdun","Repubblica francese","24 ottobre 1916. Douaumont, fango e nebbia."]]
-const QS:={"bassa":{"i":0,"splat":2048,"grass":7000,"att":24,"def":13,"lod":.6,"scale":.67,"part":.45,"dead":.6,"rag":22,"deb":45,"taa":false,"msaa":0},"media":{"i":1,"splat":4096,"grass":18000,"att":34,"def":17,"lod":.8,"scale":.8,"part":.75,"dead":1.0,"rag":34,"deb":80,"taa":true,"msaa":0},"alta":{"i":2,"splat":4096,"grass":36000,"att":44,"def":20,"lod":1.2,"scale":.87,"part":1.3,"dead":1.0,"rag":52,"deb":150,"taa":true,"msaa":0},"massima":{"i":3,"splat":4096,"grass":46000,"att":52,"def":22,"lod":1.7,"scale":1.0,"fsr":true,"part":1.6,"dead":1.6,"rag":80,"deb":210,"taa":true,"msaa":0},"cinema":{"i":3,"splat":4096,"grass":64000,"att":52,"def":22,"lod":2.2,"scale":1.0,"fsr":true,"part":1.6,"dead":1.6,"rag":80,"deb":210,"taa":true,"msaa":0,"cin":true}}
+const QS:={"bassa":{"i":0,"splat":2048,"grass":7000,"att":24,"def":13,"lod":.6,"scale":.67,"part":.45,"dead":.6,"rag":22,"deb":45,"taa":false,"msaa":0},"media":{"i":1,"splat":4096,"grass":18000,"att":34,"def":17,"lod":.8,"scale":.8,"part":.75,"dead":1.0,"rag":34,"deb":80,"taa":true,"msaa":0},"alta":{"i":2,"splat":4096,"grass":36000,"att":44,"def":20,"lod":1.2,"scale":.87,"part":1.3,"dead":1.0,"rag":52,"deb":150,"taa":true,"msaa":0},"massima":{"i":3,"splat":4096,"grass":46000,"att":52,"def":22,"lod":1.7,"scale":.87,"part":1.6,"dead":1.6,"rag":80,"deb":210,"taa":true,"msaa":0},"cinema":{"i":3,"splat":4096,"grass":64000,"att":52,"def":22,"lod":2.2,"scale":1.0,"fsr":true,"part":1.6,"dead":1.6,"rag":80,"deb":210,"taa":true,"msaa":0,"cin":true}}
 var g:Game
 var snd:Snd
 var qn:="alta"
@@ -40,6 +40,7 @@ func _ready()->void:
 	qn=Keys.cfg.get_value("gioco","q","alta")
 	if not QS.has(qn):
 		qn="alta"
+	_avvio()
 	cls=Keys.cfg.get_value("gioco","cls","fante")
 	arm=Keys.cfg.get_value("gioco","arm","shotgun")
 	vol=Keys.cfg.get_value("gioco","vol",1.0)
@@ -266,7 +267,20 @@ func _screens()->void:
 	v=_screen("load")
 	lab(v,"1916",130,CR,0)
 	L.ld=lab(v,"Preparo il campo di battaglia…",21)
+# le ombre di contatto si accendono solo all'avvio di Godot e pesano anche da spente:
+# in bassa e media si escludono con override.cfg, che vale dalla partenza successiva
+func _avvio()->void:
+	if test: return
+	var p:=ProjectSettings.globalize_path("res://override.cfg") if OS.has_feature("editor") else OS.get_executable_path().get_base_dir().path_join("override.cfg")
+	var lo:bool=QS[qn].i<2
+	const T:="[rendering]\n\nlights_and_shadows/contact_shadow/enabled=false\n"
+	if lo and not FileAccess.file_exists(p):
+		var o:=FileAccess.open(p,FileAccess.WRITE)
+		if o: o.store_string(T)
+	elif not lo and FileAccess.file_exists(p) and FileAccess.get_file_as_string(p)==T:
+		DirAccess.remove_absolute(p)
 func _save()->void:
+	_avvio()
 	for e in [["q",qn],["cls",cls],["arm",arm],["vol",vol],["carri",carri],["terza",terza]]:
 		Keys.cfg.set_value("gioco",e[0],e[1])
 	Keys.save()

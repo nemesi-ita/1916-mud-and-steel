@@ -1251,7 +1251,7 @@ func sw(v):
 	for q in g.w.carpets: gr.append(q)
 	for c in g.w.get_children():
 		if c is MultiMeshInstance3D and c.material_override==g.w.mats_kind.get("bag"): bags.append(c)
-		if c is MultiMeshInstance3D and c.material_override is ShaderMaterial and c.material_override.get_shader_parameter("kind")==6: wat.append(c)
+		if c is MultiMeshInstance3D and c.material_override is ShaderMaterial and c.material_override.get_meta("kind",-1)==6: wat.append(c)
 		if c is MultiMeshInstance3D and c.material_override is ShaderMaterial:
 			var p=c.material_override.shader.resource_path
 			if "grass" in p: gr.append(c)
@@ -1399,7 +1399,7 @@ func albero(v):
 	# primo piano del tronco alto piu' vicino
 	var b=null
 	for c in m.g.w.get_children():
-		if c is MultiMeshInstance3D and c.material_override is ShaderMaterial and c.material_override.get_shader_parameter("kind")==5: 
+		if c is MultiMeshInstance3D and c.material_override is ShaderMaterial and c.material_override.get_meta("kind",-1)==5: 
 			var t=c.multimesh.get_instance_transform(0)
 			var h=c.multimesh.mesh.get_aabb().size.y
 			if b==null or h>b[1]: b=[t.origin,h,c.multimesh.mesh.get_aabb()]
@@ -1430,3 +1430,13 @@ func scatto(v):
 			await get_tree().process_frame
 			b=maxf(b,(Time.get_ticks_usec()-t)/1000.0)
 		print("SCATTO esplosione %d: %.1f ms, a riposo %.1f"%[k+1,b,a])
+func avvio(v):
+	var p=ProjectSettings.globalize_path("res://override.cfg")
+	m.test=false
+	var q=m.qn
+	for k in ["bassa","massima","media","alta"]:
+		m.qn=k
+		m._avvio()
+		print("AVVIO %s override %s"%[k,FileAccess.file_exists(p)])
+	m.qn=q
+	m.test=true

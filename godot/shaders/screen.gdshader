@@ -8,7 +8,8 @@ uniform vec3 lift=vec3(0.0);uniform vec3 gain=vec3(1.0);uniform float gam=1.0; /
 float h(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*7.13+p.y*3.7);}
 void fragment(){
 	vec2 uv=SCREEN_UV,c=uv-.5;float r=length(c*vec2(1.0,.82));
-	vec2 te=vec2(1.0/2048.0,1.0/1152.0);vec4 tb=(texture(lb,uv+te)+texture(lb,uv-te)+texture(lb,uv+vec2(te.x,-te.y))+texture(lb,uv+vec2(-te.x,te.y)))*.25,td=(texture(lm,uv+te)+texture(lm,uv-te)+texture(lm,uv+vec2(te.x,-te.y))+texture(lm,uv+vec2(-te.x,te.y)))*.25;vec4 sb=textureLod(lb,uv,4.2),sd=textureLod(lm,uv,4.6);tb.a=mix(tb.a,sb.a,.80);td.a=mix(td.a,sd.a,.88);float bl=smoothstep(.10,.52,tb.a)*smoothstep(tb.r,tb.r+.12,lens*1.15)*.94;float md=smoothstep(.08,.70,td.a)*smoothstep(td.r,td.r+.12,(dirt-.05)*1.05)*.82;
+	float bl=0.0,md=0.0;
+	if(lens+dirt>.002){vec2 te=vec2(1.0/2048.0,1.0/1152.0);vec4 tb=(texture(lb,uv+te)+texture(lb,uv-te)+texture(lb,uv+vec2(te.x,-te.y))+texture(lb,uv+vec2(-te.x,te.y)))*.25,td=(texture(lm,uv+te)+texture(lm,uv-te)+texture(lm,uv+vec2(te.x,-te.y))+texture(lm,uv+vec2(-te.x,te.y)))*.25;vec4 sb=textureLod(lb,uv,4.2),sd=textureLod(lm,uv,4.6);tb.a=mix(tb.a,sb.a,.80);td.a=mix(td.a,sd.a,.88);bl=smoothstep(.10,.52,tb.a)*smoothstep(tb.r,tb.r+.12,lens*1.15)*.94;md=smoothstep(.08,.70,td.a)*smoothstep(td.r,td.r+.12,(dirt-.05)*1.05)*.82;}
 	uv+=heat*.004*vec2(sin(uv.y*60.0+TIME*9.0),cos(uv.x*50.0+TIME*8.0));uv-=c*(bl+md)*.03;
 	uv+=gas*.0045*vec2(sin(uv.y*21.0+TIME*2.3),cos(uv.x*17.0+TIME*1.9)); // occhi che lacrimano
 	vec2 dv=c*(.0007+shock*.010+hurt*.003)*r*2.0;float lod=clamp(gas*2.3+shock*2.0+supp*r*2.2+(bl+md)*2.5+smoothstep(.55,.8,r)*.3,0.0,4.0);

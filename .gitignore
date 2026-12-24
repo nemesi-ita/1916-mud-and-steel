@@ -2,3 +2,4 @@ _backup/
 _confronto/
 node_modules/
 godot/.godot/
+godot/override.cfg
