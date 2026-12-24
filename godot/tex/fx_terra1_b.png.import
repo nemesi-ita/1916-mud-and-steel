@@ -2,8 +2,8 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b784ph0od1c5f"
-path.bptc="res://.godot/imported/belfast.hdr-b04f27bb708a1aa522b3a77f188702a0.bptc.ctex"
+uid="uid://dk35usadmcf31"
+path.s3tc="res://.godot/imported/fx_terra1_b.png-647949ea0f343f1eb409dadcce39e945.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -11,8 +11,8 @@ metadata={
 
 [deps]
 
-source_file="res://sky/belfast.hdr"
-dest_files=["res://.godot/imported/belfast.hdr-b04f27bb708a1aa522b3a77f188702a0.bptc.ctex"]
+source_file="res://tex/fx_terra1_b.png"
+dest_files=["res://.godot/imported/fx_terra1_b.png-647949ea0f343f1eb409dadcce39e945.s3tc.ctex"]
 
 [params]
 

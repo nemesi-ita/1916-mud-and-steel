@@ -664,13 +664,19 @@ func _pm(n:String,p:Vector3,ry:=0.0,s:=1.0,rx:=0.0,rz:=0.0)->void:
 func _pb(m:String,p:Vector3,size:Vector3,ry:=0.0,rx:=0.0,rz:=0.0)->void:
 	if not acc_b.has(m):
 		acc_b[m]=[]
+	if m=="tronchi":
+		tetti.append(AABB(p-size*.5,size))
 	acc_b[m].append(Transform3D(Basis.from_euler(Vector3(rx,ry,rz))*Basis.from_scale(size),p))
+var tetti:Array[AABB]=[] # coperture di tronchi: la camera esterna non deve finirci dietro
 var surfs:={}
 func _surf(m:String)->Material:
 	if surfs.has(m):
 		return surfs[m]
 	var mt:Material
-	if m=="legno":
+	if m=="interno":
+		mt=_mat({"map":"weathered_planks","c":[1.35,1.18,.95],"r":1,"m":0,"rep":.8},"")
+		mt.set_shader_parameter("snow",0.0)
+	elif m=="legno":
 		mt=_mat({"map":"weathered_planks","c":[1.5,1.32,1.08],"r":1,"m":0,"rep":.8},"")
 	else:
 		var s:=StandardMaterial3D.new()
@@ -692,7 +698,8 @@ func _surf(m:String)->Material:
 		elif m=="coperta":
 			s.albedo_texture=_t("caban_d")
 			s.uv1_scale=Vector3.ONE*2.2
-			s.albedo_color=Color(.42,.40,.36)
+			s.albedo_color=Color(.30,.31,.30)
+			s.roughness=1.0
 		elif m=="nastro":
 			s.albedo_texture=_t("rough_linen_d")
 			s.uv1_scale=Vector3.ONE*4.0
@@ -726,7 +733,7 @@ func _flush()->void:
 			var b:=PackedFloat32Array()
 			for t in l:
 				b.append_array(_row(t))
-			_multi(bm,mt,b,l.size(),{"cast":m!="nastro","far":0 if m=="cemento" else (120 if m=="nastro" else (62 if m=="tronchi" else (30 if m in ["legno","coperta"] else 50))),"dyn":m!="cemento" and m!="tronchi","k":1.0,"kind":"","settle":0})
+			_multi(bm,mt,b,l.size(),{"cast":m!="nastro","far":0 if m=="cemento" else (120 if m=="nastro" else (62 if m=="tronchi" else (30 if m in ["legno","coperta","interno"] else 50))),"dyn":m!="cemento" and m!="tronchi","k":1.0,"kind":"","settle":0})
 	acc_m.clear()
 	acc_b.clear()
 # --- granate d'artiglieria e ogive: solido di rotazione
@@ -760,6 +767,8 @@ func _rooms()->void:
 	var shells:=[]
 	for r in rooms:
 		_shaft(r)
+		if int(Q.i)>0:
+			_probe(r)
 		var f:float=r.f
 		var s:float=r.s
 		var L:=func(a:float,y:float,b:float)->Vector3:
@@ -774,13 +783,13 @@ func _rooms()->void:
 		if ty=="brande":
 			for e in [[-hw+.32,1],[hw-.32,-1]]:
 				for lv in [.32,1.08]:
-					_pb("legno",L.call(e[0],lv,0),Vector3(.72,.05,1.95))
+					_pb("interno",L.call(e[0],lv,0),Vector3(.72,.05,1.95))
 					_pb("coperta",L.call(e[0],lv+.075,.12),Vector3(.70,.09,1.55),rnd(-.05,.05),0,rnd(-.03,.03))
 					_pb("coperta",L.call(e[0],lv+.10,-.80),Vector3(.44,.10,.28),rnd(-.2,.2))
-					_pb("legno",L.call(e[0]+e[1]*.35,lv+.09,0),Vector3(.03,.14,1.95))
+					_pb("interno",L.call(e[0]+e[1]*.35,lv+.09,0),Vector3(.03,.14,1.95))
 				for z in [-.95,.95]:
 					for x in [-.34,.34]:
-						_pb("legno",L.call(e[0]+x,.80,z),Vector3(.07,1.6,.07))
+						_pb("interno",L.call(e[0]+x,.80,z),Vector3(.07,1.6,.07))
 			_pm("wooden_stool_01",L.call(.1,0,hd-.35),randf()*6)
 			_pm("wooden_candlestick",L.call(.1,.435,hd-.35),0,.9)
 			_pm("rubber_boots",L.call(-.45,0,hd-.2),q+2.8,.85)
@@ -825,9 +834,9 @@ func _rooms()->void:
 			_pm("wooden_table_02",L.call(.75,0,hd-.45),q,1.1)
 			_pm("medical_box",L.call(1.1,.92,hd-.45),q,.7)
 			_pm("metal_jug",L.call(.45,.88,hd-.42),0,.9)
-			_pb("legno",L.call(-hw+.45,.30,.1),Vector3(.72,.05,1.95))
+			_pb("interno",L.call(-hw+.45,.30,.1),Vector3(.72,.05,1.95))
 			for z in [-.8,.95]:
-				_pb("legno",L.call(-hw+.45,.14,z),Vector3(.6,.28,.07))
+				_pb("interno",L.call(-hw+.45,.14,z),Vector3(.6,.28,.07))
 			_pm("stretcher2",L.call(-hw+.45,.33,.1),0,.80)
 			_pm("stretcher2",L.call(.12,.0,-.1),.12,.80)
 			_pm("corpse",L.call(-hw+.45,.40,.1),0,.80)
@@ -849,6 +858,21 @@ func _rooms()->void:
 		for t in l:
 			b.append_array(_row(t))
 		_multi(_shell(),null,b,l.size(),{"cast":true,"far":40,"dyn":true,"k":1.0,"kind":"","settle":0})
+# al chiuso niente luce ne' riflessi del cielo: una sonda per ricovero, calcolata una volta sola
+func _probe(r:Dictionary)->void:
+	var p:=ReflectionProbe.new()
+	p.interior=true
+	p.update_mode=ReflectionProbe.UPDATE_ONCE
+	p.size=Vector3(r.w+.2,2.9,r.d+.2)
+	p.position=Vector3(r.x,r.f+1.15,r.z)
+	p.blend_distance=.25
+	p.max_distance=9
+	p.enable_shadows=false
+	p.intensity=.35
+	p.ambient_mode=ReflectionProbe.AMBIENT_COLOR
+	p.ambient_color=Color(.62,.50,.38)
+	p.ambient_color_energy=.055
+	add_child(p)
 var fires:Array=[]
 # scavo del ricovero: gradini, rivestimento, travatura e terra di riporto
 func _shaft(r:Dictionary)->void:
@@ -866,7 +890,7 @@ func _shaft(r:Dictionary)->void:
 			for a in range(-6,7):
 				var b:=a*.52
 				if absf(b)>hd-.05: continue
-				_pb("legno",Vector3(r.x+e[0],y,r.z+b),Vector3(.52,.235,.05),PI/2)
+				_pb("interno",Vector3(r.x+e[0],y,r.z+b),Vector3(.52,.235,.05),PI/2)
 	for a in range(-5,6):
 		var b:=a*.52
 		if absf(b)>hw-.05: continue
@@ -875,7 +899,7 @@ func _shaft(r:Dictionary)->void:
 			for lv in 9:
 				var y:=f+.13+lv*.235
 				if y>L-.28: break
-				_pb("legno",Vector3(r.x+b,y,zz),Vector3(.52,.235,.05))
+				_pb("interno",Vector3(r.x+b,y,zz),Vector3(.52,.235,.05))
 	# travi del soffitto e terra sopra
 	for a in range(-6,7):
 		var b:=a*.42
@@ -885,6 +909,11 @@ func _shaft(r:Dictionary)->void:
 		var b:=a*.42
 		if absf(b)>hw+.12: continue
 		_pb("tronchi",Vector3(r.x+b,L-.16,r.z),Vector3(.40,.22,r.d+.5),0,0,rnd(-.02,.02))
+	# travi di bordo: chiudono la fessura fra pareti e soffitto
+	for e in [-1.0,1.0]:
+		_pb("tronchi",Vector3(r.x+e*(hw+.10),L-.30,r.z),Vector3(.26,.42,r.d+.5))
+		_pb("tronchi",Vector3(r.x+e*(hw*.5+.42),L-.30,r.z-(hd+.10)*(1.0 if r.z2<r.z else -1.0)),Vector3(maxf(.2,hw-.84),.42,.26))
+		_pb("tronchi",Vector3(r.x+e*(hw*.5),L-.30,r.z+(hd+.10)*(1.0 if r.z2<r.z else -1.0)),Vector3(hw,.42,.26))
 	var md:=MeshInstance3D.new()
 	md.mesh=_mound(r.w+1.0,r.d+1.0)
 	md.material_override=_mat({"map":"brown_mud_03" if sc.ground.snow<.3 else "burned_ground_01","c":[.62,.56,.48],"r":1,"m":0,"rep":1},"")
@@ -897,9 +926,9 @@ func _shaft(r:Dictionary)->void:
 		var u:float=float(i)/n
 		var zz:float=lerpf(zs,r.z2,u)
 		var y:float=r.f0-(r.f0-f)*u
-		_pb("legno",Vector3(r.x,y+.03,zz),Vector3(1.24,.07,absf(r.z2-zs)/n+.06))
+		_pb("interno",Vector3(r.x,y+.03,zz),Vector3(1.24,.07,absf(r.z2-zs)/n+.06))
 		if i<n:
-			_pb("legno",Vector3(r.x,y-(r.f0-f)/n*.5,zz+signf(r.z2-zs)*(absf(r.z2-zs)/n)*.5),Vector3(1.24,(r.f0-f)/n+.05,.06))
+			_pb("interno",Vector3(r.x,y-(r.f0-f)/n*.5,zz+signf(r.z2-zs)*(absf(r.z2-zs)/n)*.5),Vector3(1.24,(r.f0-f)/n+.05,.06))
 	for i in 7:
 		var u:float=float(i)/6
 		var zz:float=lerpf(zs-s*.3,r.z2,u)
@@ -910,7 +939,7 @@ func _shaft(r:Dictionary)->void:
 			if y>r.f0+1.42: break
 			for i in 6:
 				var zz:float=lerpf(zs,r.z2,float(i)/5)
-				_pb("legno",Vector3(r.x+e*.62,maxf(y-(r.f0-f)*float(i)/5,f+.1),zz),Vector3(.52,.235,.05),PI/2)
+				_pb("interno",Vector3(r.x+e*.62,maxf(y-(r.f0-f)*float(i)/5,f+.1),zz),Vector3(.52,.235,.05),PI/2)
 # nicchie aperte sul corridoio: munizioni e bombe a portata di mano
 func _niches()->void:
 	for q in J.get("nic",[]):

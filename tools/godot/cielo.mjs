@@ -1,0 +1,5 @@
+// Dove sta il sole in un panorama .hdr, e quanta luce porta. Uso: node tools/godot/cielo.mjs file.hdr...
+import fs from 'fs';for(const f of process.argv.slice(2)){const b=fs.readFileSync(f);let p=0,l='';const line=()=>{let s='';while(b[p]!==10)s+=String.fromCharCode(b[p++]);p++;return s};while((l=line())!=='');const m=line().match(/-Y (\d+) \+X (\d+)/),H=+m[1],W=+m[2],r=new Uint8Array(W*4);const av=[0,0,0],hz=[0,0,0];let best=0,bx=0,by=0,sum=0;const N=64,cell=new Float64Array(N*N/2*4);
+for(let y=0;y<H;y++){p+=4;for(let c=0;c<4;c++)for(let x=0;x<W;){let n=b[p++];if(n>128){n-=128;const v=b[p++];while(n--)r[c*W+x++]=v}else while(n--)r[c*W+x++]=b[p++]}
+ const w=Math.sin((y+.5)/H*Math.PI);for(let x=0;x<W;x++){const e=r[3*W+x]?2**(r[3*W+x]-136):0,R=r[x]*e,G=r[W+x]*e,B=r[2*W+x]*e,L=R*.3+G*.6+B*.1;if(y<H/2){av[0]+=R*w;av[1]+=G*w;av[2]+=B*w;sum+=w;if(L>best){best=L;bx=x;by=y}}if(y>H*.47&&y<H*.49){hz[0]+=R/W/(H*.02);hz[1]+=G/W/(H*.02);hz[2]+=B/W/(H*.02)}}}
+console.log(f.split(/[\\/]/).pop(),`${W}x${H} sole u ${(bx/W).toFixed(4)} altezza ${(90-(by+.5)/H*180).toFixed(1)} max ${best.toFixed(0)} media ${av.map(v=>(v/sum).toFixed(3))} orizzonte ${hz.map(v=>v.toFixed(3))}`)}

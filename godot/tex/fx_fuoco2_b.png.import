@@ -2,8 +2,8 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bk5wwnwhm02ji"
-path.bptc="res://.godot/imported/kloofendal.hdr-94238a5f0976d1e89684c4ecafefafc9.bptc.ctex"
+uid="uid://cmrrer1jtym4x"
+path.s3tc="res://.godot/imported/fx_fuoco2_b.png-9330a5124e3370ae7d3424645c794b99.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -11,8 +11,8 @@ metadata={
 
 [deps]
 
-source_file="res://sky/kloofendal.hdr"
-dest_files=["res://.godot/imported/kloofendal.hdr-94238a5f0976d1e89684c4ecafefafc9.bptc.ctex"]
+source_file="res://tex/fx_fuoco2_b.png"
+dest_files=["res://.godot/imported/fx_fuoco2_b.png-9330a5124e3370ae7d3424645c794b99.s3tc.ctex"]
 
 [params]
 

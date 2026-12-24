@@ -1214,3 +1214,76 @@ func bench(v):
 	for e in a: su+=e
 	a.sort()
 	print("MISURA %s fps %.1f p5 %.1f gpu %.2f cpur %.2f fisica %.1f vram %d disegni %d vivi %d corpi %d"%[v[0],1000.0*n/su,1000.0/a[int(n*.95)],gpu/n,cpu/n,Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000,Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)/1048576,Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),m.g.sol.size(),m.g.rag.size()])
+func out3(v):
+	# muore il giocatore, vista da fuori: v0 modo, v1 prefisso
+	var g=m.g
+	var p=g.pl
+	m.terza=true
+	p.hp=100
+	if v[0]=="fin": p._down(Vector3(p.x,p.y,p.z-6),false,1,0)
+	elif v[0]=="gran": g.boom(p.x+1.2,p.z,.9)
+	else: p.hurt(400,Vector3(p.x,p.y,p.z-6),false,1,1.0)
+	for t in [.4,1.5,4.0]:
+		await till([t if t<1 else t-.4])
+		await shot(v[1]+str(int(t*10)))
+	print("vivo %s in fin di vita %s da fuori %s camera a %.1f m"%[p.alive,p.dy!=null,p.outside(),g.cam.global_position.distance_to(p.body.b.bone(2).origin) if p.body!=null else -1.0])
+func gpu(n:int)->float:
+	var r=get_viewport().get_viewport_rid()
+	for i in 24: await get_tree().process_frame
+	var s=0.0
+	for i in n:
+		await get_tree().process_frame
+		s+=RenderingServer.viewport_get_measured_render_time_gpu(r)
+	return s/n
+func sw(v):
+	# costo di ogni effetto tolto da solo dalla scena completa
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps=0
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(),true)
+	var g=m.g
+	var e:Environment=g.env.env
+	var s:DirectionalLight3D=g.env.sun
+	var vp=get_viewport()
+	var gr=[]
+	var cl=[]
+	for c in g.w.get_children():
+		if c is MultiMeshInstance3D and c.material_override is ShaderMaterial:
+			var p=c.material_override.shader.resource_path
+			if "grass" in p: gr.append(c)
+			if "clod" in p: cl.append(c)
+	var ter=g.w.get_children().filter(func(c):return c is MeshInstance3D and c.material_override==g.w.tmat)
+	var flat=StandardMaterial3D.new()
+	var b0=await gpu(60)
+	print("COSTO %s completo %.2f ms"%[v[0],b0])
+	var ad=s.light_angular_distance
+	var T=[
+		["ombre_contatto",func(on):s.shadow_contact_shadows_allow=on],
+		["foschia_bassa",func(on):
+			if g.mist: g.mist.visible=on],
+		["ssr",func(on):e.ssr_enabled=on],
+		["ssao",func(on):e.ssao_enabled=on],
+		["nebbia_vol",func(on):e.volumetric_fog_enabled=on],
+		["glow",func(on):e.glow_enabled=on],
+		["taa",func(on):vp.use_taa=on],
+		["penombra_pcss",func(on):s.light_angular_distance=ad if on else 0.0],
+		["ombre_sole",func(on):s.shadow_enabled=on],
+		["erba",func(on):
+			for c in gr: c.visible=on],
+		["zolle",func(on):
+			for c in cl: c.visible=on],
+		["shader_terreno",func(on):
+			for c in ter: c.material_override=g.w.tmat if on else flat],
+		["soldati",func(on):
+			for q in g.sol: q.b.visible=on],
+		["passaggio_finale",func(on):m.post.visible=on],
+		["terreno_senza_ombra",func(on):
+			for c in ter: c.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF],
+		["scala_077_fsr2",func(on):
+			vp.use_taa=on
+			vp.scaling_3d_mode=Viewport.SCALING_3D_MODE_BILINEAR if on else Viewport.SCALING_3D_MODE_FSR2
+			vp.scaling_3d_scale=1.0 if on else .77]]
+	for q in T:
+		q[1].call(false)
+		var a=await gpu(50)
+		q[1].call(true)
+		print("COSTO %s %s %.2f ms"%[v[0],q[0],b0-a])

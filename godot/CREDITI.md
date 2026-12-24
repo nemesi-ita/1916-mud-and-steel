@@ -38,6 +38,9 @@ Ridimensionati, alleggeriti e in parte ricolorati.
 
 ## Altri modelli, texture e cieli
 - [Poly Haven](https://polyhaven.com), CC0: terreno, legno, tele, cieli, casse, bottiglie, lanterne, tronchi, ceppi, topi, granata a manico, stufa, pentole, tavoli, botti, sacchi, cemento, ruggine, fango con sassi.
+- Cielo "wasteland_clouds_puresky" di Jarod Guest, Sergej Majboroda, 4K, CC0: https://polyhaven.com/a/wasteland_clouds_puresky
+- Cielo "belfast_sunset_puresky" di Greg Zaal, Dimitrios Savva, Jarod Guest, 4K, CC0: https://polyhaven.com/a/belfast_sunset_puresky
+- Cielo "overcast_soil_puresky" di Jarod Guest, Sergej Majboroda, 4K, CC0: https://polyhaven.com/a/overcast_soil_puresky
 - [MakeHuman](http://www.makehumancommunity.org), CC0: corpi, mani, volti e abiti di base dei soldati.
 - Carri Mark I, Schneider CA1 e A7V, cannoni da 37, 75, 77 e 18 libbre, cinghie, bossoli, binocolo: costruiti nel gioco (src/forge.gd), forme semplificate sulle misure delle fonti.
 - Uniformi, buffetterie, lanciafiamme, Hotchkiss, pugnali, macchie di sangue, fumo e fiamme: fatti per questo gioco.

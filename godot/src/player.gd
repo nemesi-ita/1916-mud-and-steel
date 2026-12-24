@@ -1006,7 +1006,7 @@ func _final(how:String,black:=false)->void:
 	dy=null
 	prompt=null
 	alive=false
-	deadT=4.35 if black else 0.0
+	deadT=4.35 if black and not g.ui.terza else 0.0
 	if body!=null:
 		body.erase("pl")
 		body.agony=0.0
@@ -1196,7 +1196,8 @@ func _physics_process(dt:float)->void:
 		_dying(dt)
 		return
 	if not alive:
-		deadT+=dt
+		# vista da fuori la scena dura di piu'
+		deadT+=dt*(.6 if g.ui.terza else 1.0)
 		hb-=dt
 		if hb<0 and deadT<4.4:
 			hb=.75+deadT*.24
@@ -1486,6 +1487,10 @@ func _process(dt:float)->void:
 	var cam:=g.cam
 	var t:=g.t
 	recoil=recoil.lerp(Vector2.ZERO,minf(1,dt*7))
+	if outside():
+		_out_cam(dt)
+		return
+	outT=0
 	if dy!=null and body!=null and is_instance_valid(body.b):
 		vm.visible=false
 		var hb2:Transform3D=body.b.bone(SBody.HEAD)
@@ -1761,6 +1766,61 @@ func _seat_cam(dt:float,t:float,sk:float)->void:
 		cam.position=cam.position.lerp(e,minf(1,dt*18)) if cam.position.distance_to(e)<3 else e
 		cam.rotation=Vector3(pitch+sin(t*47)*.02*sk,yaw+PI+sin(t*39)*.018*sk,sin(t*31)*.02*sk)
 		cam.fov=lerpf(cam.fov,22.0 if szoom else 66.0,minf(1,dt*9))
+# --- morte vista da fuori: la camera arretra dal viso, gira piano attorno al corpo e segue il mouse
+var outT:=0.0
+var outP:=Vector3.ZERO
+var outC:=Vector3.ZERO
+var outA:=0.0
+func outside()->bool:
+	return g!=null and g.ui.terza and (not alive or dy!=null) and body!=null and is_instance_valid(body.b)
+# fra camera e corpo c'e' il tetto di un ricovero o della sua scala
+func _covered(p:Vector3,c:Vector3,_inside:bool)->bool:
+	var to:=c+Vector3(0,.35,0)
+	for b in w.tetti:
+		if absf(b.position.x-c.x)<9 and absf(b.position.z-c.z)<9 and b.grow(.12).intersects_segment(p,to):
+			return true
+	return false
+func _out_cam(dt:float)->void:
+	var cam:=g.cam
+	vm.visible=false
+	var c:Vector3=body.b.bone(SBody.CHEST).origin
+	if outT==0:
+		outP=cam.position
+		outC=c
+		outA=0
+		pitch=0
+	outT+=dt
+	outA+=dt*.07
+	outC=outC.lerp(c,minf(1,dt*6))
+	var el:=clampf(.40-pitch*.7,.10,1.15)
+	pitch=clampf(pitch,-1.05,.42)
+	var best:=outC+Vector3(0,1.6,0)
+	var roof:=w.roofed(c.x,c.z)
+	# si accorcia la distanza, poi si sale, finche' il corpo e' in vista
+	for e2 in [[el,0.0],[minf(1.2,el+.35),0.0],[el,.6],[el,-.6],[1.25,0.0],[el,1.3],[el,-1.3],[el,2.6]]:
+		var ok:=false
+		var e:float=e2[0]
+		var a:float=yaw+outA+e2[1]
+		for R in [3.6,3.0,2.4,1.8,1.3]:
+			var p:=outC+Vector3(-sin(a)*cos(e)*R,sin(e)*R+.15,-cos(a)*cos(e)*R)
+			if roof:
+				p.y=minf(p.y,outC.y+1.35)
+			if p.y>w.h(p.x,p.z)+.25 and w.los(p,outC+Vector3(0,.45,0)) and not _covered(p,outC,roof):
+				best=p
+				ok=true
+				break
+		if ok:
+			break
+	best.y=maxf(best.y,w.h(best.x,best.z)+.25)
+	var k:=smoothstep(0.0,1.0,minf(1,outT/1.3))
+	outP=outP.lerp(best,minf(1,dt*(1.5+5.0*k)))
+	outP.y=maxf(outP.y,w.h(outP.x,outP.z)+.2)
+	cam.position=outP
+	var to:=outC+Vector3(0,.15,0)
+	if outP.distance_to(to)>.2:
+		var q:=Basis.looking_at(to-outP,Vector3.UP).get_rotation_quaternion()
+		cam.quaternion=cam.quaternion.slerp(q,minf(1,dt*(3.0+9.0*k)))
+	cam.fov=lerpf(cam.fov,58.0,minf(1,dt*2))
 func hud()->Array:
 	if seat is Tank:
 		var w2:Dictionary=seat.D.guns[seat.sel]

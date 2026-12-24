@@ -1,14 +1,118 @@
 class_name Env
-# Cielo, sole, nebbia volumetrica e resa finale di ogni fronte
-static func make(p:Node3D,L:Dictionary,q:int)->Dictionary:
-	var we:=WorldEnvironment.new();var e:=Environment.new();var sky:=Sky.new();var pm:=PanoramaSkyMaterial.new();pm.panorama=load("res://sky/%s.hdr"%L.hdr);pm.energy_multiplier=L.bg*.82;sky.sky_material=pm;sky.radiance_size=Sky.RADIANCE_SIZE_128
-	e.background_mode=Environment.BG_SKY;e.sky=sky;e.sky_rotation=Vector3(0,-L.rot,0);e.ambient_light_source=Environment.AMBIENT_SOURCE_SKY;e.ambient_light_sky_contribution=1.0;e.ambient_light_energy=L.env*1.0;e.reflected_light_source=Environment.REFLECTION_SOURCE_SKY
-	e.tonemap_mode=Environment.TONE_MAPPER_AGX;e.tonemap_exposure=L.exp*1.55;e.set("tonemap_agx_contrast",1.32)
-	e.ssao_enabled=q>0;e.ssao_radius=1.1;e.ssao_intensity=2.6;e.ssao_power=1.7;e.ssao_light_affect=.12;e.ssil_enabled=q>2;e.ssil_intensity=.8;e.ssr_enabled=q>1;e.ssr_max_steps=40;e.ssr_fade_in=.2;e.ssr_fade_out=2.5
-	e.glow_enabled=true;e.glow_intensity=.55;e.glow_bloom=.02;e.glow_hdr_threshold=1.3;e.glow_blend_mode=Environment.GLOW_BLEND_MODE_SOFTLIGHT if false else Environment.GLOW_BLEND_MODE_ADDITIVE
-	var fc:=Color(L.fog);e.fog_enabled=true;e.fog_mode=Environment.FOG_MODE_EXPONENTIAL;e.fog_light_color=fc;e.fog_light_energy=.55*L.bg;e.fog_density=L.fogD*(.85 if q<1 else .56);e.fog_sun_scatter=.05*L.rays;e.fog_aerial_perspective=.35;e.fog_sky_affect=clampf(L.fogD*28.0,.12,.85)
+# Cielo, sole, nebbia volumetrica e resa finale di ogni fronte. I colori di base restano quelli di sc.look:
+# qui si decide come il motore li traduce, cioe' quale cielo, quanto contrasto e quale tinta
+# u = ascissa del sole nel panorama (tools/godot/cielo.mjs): il cielo ruota finche' coincide con la luce
+const C:={
+	"somme_uk":{"sky":"alba","u":.5996,"ex":.74,"sun":1.75,"amb":.60,"bg":.80,"neb":.46,"aer":.42,"con":1.13,"lift":Vector3(-.006,.000,.012),"gain":Vector3(1.03,1.0,.965),"gam":1.05,"mist":.7},
+	"somme_de":{"sky":"tramonto","u":.6047,"ex":.90,"sun":1.65,"amb":.70,"bg":.86,"neb":.70,"aer":.60,"con":1.10,"lift":Vector3(.000,.000,.012),"gain":Vector3(1.02,.99,.97),"gam":1.05,"mist":.8},
+	"verdun_de":{"sky":"pioggia","u":.4668,"ex":.92,"sun":1.55,"amb":.82,"bg":.95,"neb":.85,"aer":.55,"con":1.12,"lift":Vector3(-.004,.000,.008),"gain":Vector3(.985,1.0,1.025),"gam":1.06,"mist":.6},
+	"verdun_fr":{"sky":"pioggia","u":.4668,"ex":.90,"sun":2.1,"amb":.78,"bg":.92,"neb":.88,"aer":.50,"con":1.16,"lift":Vector3(-.006,-.004,.000),"gain":Vector3(1.02,1.0,.96),"gam":1.12,"mist":.8}}
+static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk")->Dictionary:
+	var k:Dictionary=C.get(id,C.somme_uk)
+	var hi:=q>1
+	var d:=Vector3(L.sun[0],L.sun[1],L.sun[2]).normalized()
+	var we:=WorldEnvironment.new()
+	var e:=Environment.new()
+	var sky:=Sky.new()
+	var pm:=PanoramaSkyMaterial.new()
+	pm.panorama=load("res://sky/%s.hdr"%k.sky)
+	pm.energy_multiplier=L.bg*k.bg
+	sky.sky_material=pm
+	sky.radiance_size=Sky.RADIANCE_SIZE_128
+	e.background_mode=Environment.BG_SKY
+	e.sky=sky
+	e.sky_rotation=Vector3(0,(k.u-.5)*TAU-atan2(d.x,-d.z),0)
+	e.ambient_light_source=Environment.AMBIENT_SOURCE_SKY
+	e.ambient_light_sky_contribution=1.0
+	e.ambient_light_energy=L.env*k.amb
+	e.reflected_light_source=Environment.REFLECTION_SOURCE_SKY
+	e.tonemap_mode=Environment.TONE_MAPPER_AGX
+	e.tonemap_exposure=L.exp*1.55*k.ex
+	e.tonemap_agx_contrast=1.36
+	e.tonemap_agx_white=12.0
+	e.ssao_enabled=q>0
+	e.ssao_radius=1.2
+	e.ssao_intensity=2.8
+	e.ssao_power=1.6
+	e.ssao_light_affect=.10
+	e.ssil_enabled=q>2
+	e.ssil_intensity=.8
+	e.ssr_enabled=hi
+	e.ssr_max_steps=40
+	e.ssr_fade_in=.2
+	e.ssr_fade_out=2.5
+	e.glow_enabled=true
+	e.glow_intensity=.62
+	e.glow_bloom=.015
+	e.glow_hdr_threshold=1.25
+	e.glow_blend_mode=Environment.GLOW_BLEND_MODE_ADDITIVE
+	var fc:=Color(L.fog)
+	e.fog_enabled=true
+	e.fog_mode=Environment.FOG_MODE_EXPONENTIAL
+	e.fog_light_color=fc
+	e.fog_light_energy=.55*L.bg*k.neb
+	e.fog_density=L.fogD*(.85 if q<1 else .56)
+	e.fog_sun_scatter=.05*L.rays
+	# la lontananza prende il colore del cielo in quella direzione, non un grigio uniforme
+	e.fog_aerial_perspective=k.aer if hi else .35
+	e.fog_sky_affect=clampf(L.fogD*28.0,.12,.85)
 	if q>0:
-		e.volumetric_fog_enabled=true;e.volumetric_fog_density=L.fogD*.80+.0026;e.volumetric_fog_albedo=fc.lerp(Color.WHITE,.3);e.volumetric_fog_length=80;e.volumetric_fog_anisotropy=.55;e.volumetric_fog_ambient_inject=.55;e.volumetric_fog_sky_affect=.15;e.volumetric_fog_detail_spread=1.6;e.volumetric_fog_temporal_reprojection_amount=.92
-	e.adjustment_enabled=true;e.adjustment_saturation=lerpf(L.sat,1.0,.22)*1.02;e.adjustment_contrast=1.09;we.environment=e;p.add_child(we)
-	var s:=DirectionalLight3D.new();var d:=Vector3(L.sun[0],L.sun[1],L.sun[2]).normalized();s.look_at_from_position(d*50,Vector3.ZERO);s.light_color=Color(L.sunC);s.light_energy=L.sunI*.62;s.light_angular_distance=.6 if L.sunI>2 else 2.5;s.light_volumetric_fog_energy=.85*L.rays;s.shadow_enabled=true;s.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if q>1 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS;s.directional_shadow_max_distance=[45.0,60.0,80.0,95.0][q];s.directional_shadow_split_1=.08;s.directional_shadow_split_2=.22;s.directional_shadow_split_3=.5;s.directional_shadow_blend_splits=q>1;s.shadow_bias=.04;s.shadow_normal_bias=1.4;s.shadow_blur=1.2;p.add_child(s)
-	return {"env":e,"sun":s,"d":d}
+		e.volumetric_fog_enabled=true
+		e.volumetric_fog_density=L.fogD*.80+.0026
+		e.volumetric_fog_albedo=fc.lerp(Color.WHITE,.3)
+		e.volumetric_fog_length=80
+		e.volumetric_fog_anisotropy=.62
+		e.volumetric_fog_ambient_inject=.55*k.amb
+		e.volumetric_fog_sky_affect=.15
+		e.volumetric_fog_detail_spread=1.6
+		e.volumetric_fog_temporal_reprojection_amount=.92
+	e.adjustment_enabled=true
+	e.adjustment_saturation=lerpf(L.sat,1.0,.30)*1.03
+	e.adjustment_contrast=k.con
+	we.environment=e
+	p.add_child(we)
+	var s:=DirectionalLight3D.new()
+	s.look_at_from_position(d*50,Vector3.ZERO)
+	s.light_color=Color(L.sunC)
+	s.light_energy=L.sunI*.62*k.sun
+	s.light_angular_distance=(.55 if L.sunI>2 else 1.6) if q>2 else 0.0
+	s.light_volumetric_fog_energy=.95*L.rays
+	s.shadow_enabled=true
+	var i:=clampi(q,0,3)
+	s.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if hi else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	s.directional_shadow_max_distance=[45.0,60.0,80.0,95.0][i]
+	s.directional_shadow_split_1=.08
+	s.directional_shadow_split_2=.22
+	s.directional_shadow_split_3=.5
+	s.directional_shadow_blend_splits=hi
+	s.shadow_bias=.04
+	s.shadow_normal_bias=1.4
+	s.shadow_blur=1.2 if L.sunI>2 else 2.2
+	# ombre di contatto: solo dove la qualita' lo consente
+	s.shadow_contact_shadows_allow=hi
+	p.add_child(s)
+	return {"env":e,"sun":s,"d":d,"exp":e.tonemap_exposure,"grade":k,"in":0.0,"out":0.0}
+# foschia che ristagna in buche e trincee: un volume attorno alla camera che legge il rilievo
+static func mist(p:Node3D,L:Dictionary,k:Dictionary,hmap:Texture2D)->FogVolume:
+	var f:=FogVolume.new()
+	f.shape=RenderingServer.FOG_VOLUME_SHAPE_BOX
+	f.size=Vector3(110,16,110)
+	var m:=ShaderMaterial.new()
+	m.shader=load("res://shaders/mist.gdshader")
+	var c:=Color(L.fog).lerp(Color.WHITE,.35)
+	m.set_shader_parameter("hmap",hmap)
+	m.set_shader_parameter("col",Vector3(c.r,c.g,c.b))
+	m.set_shader_parameter("k",(.006+L.fogH*.45)*k.mist)
+	f.material=m
+	p.add_child(f)
+	return f
+# occhio che si abitua: al chiuso l'esposizione sale poco e piano, all'uscita la luce abbaglia un istante
+static func adapt(E:Dictionary,roofed:bool,dt:float)->void:
+	var was:float=E["in"]
+	E["in"]=move_toward(was,1.0 if roofed else 0.0,dt*(.55 if roofed else 1.1))
+	if not roofed and was>.35 and E.out<=0:
+		E.out=1.0
+	E.out=maxf(0,E.out-dt*.8) if not roofed else 0.0
+	var x:float=E.exp*(1.0+.55*smoothstep(0.0,1.0,E["in"])+.30*E.out*E.out)
+	if absf(x-E.env.tonemap_exposure)>.0005:
+		E.env.tonemap_exposure=x

@@ -28,6 +28,7 @@ var ammo:=false # munizioni che non calano
 var frozen:=false # nemici che non si muovono
 var tscale:=1.0
 var carri:=true # carri armati in campo
+var terza:=false # la propria morte vista da fuori
 var test:=false
 var epi:Control
 var vol:=1.0
@@ -43,6 +44,7 @@ func _ready()->void:
 	arm=Keys.cfg.get_value("gioco","arm","shotgun")
 	vol=Keys.cfg.get_value("gioco","vol",1.0)
 	carri=Keys.cfg.get_value("gioco","carri",true)
+	terza=Keys.cfg.get_value("gioco","terza",false)
 	snd=Snd.new()
 	add_child(snd)
 	snd.process_mode=Node.PROCESS_MODE_PAUSABLE
@@ -183,6 +185,7 @@ func _screens()->void:
 	r=row(v)
 	L.car=btn(r,"",func():carri=not carri;_save();_cartext(),true)
 	L.car.custom_minimum_size.x=270
+	_terza(r)
 	L.cart=lab(v,"",18,DM,1140)
 	r=row(v)
 	L.go=btn(r,"Scendi in trincea",start)
@@ -193,6 +196,7 @@ func _screens()->void:
 	btn(r,"Riprendi",resume)
 	btn(r,"Comandi",func():_keys("pause"))
 	btn(r,"Abbandona il fronte",quit_)
+	_terza(r)
 	lab(v,"Sviluppatore",27,CR,0)
 	lab(v,"Scorciatoie per provare il gioco. Restano attive fino a quando le spegni.",18,DM)
 	var dv:=row(v)
@@ -263,7 +267,7 @@ func _screens()->void:
 	lab(v,"1916",130,CR,0)
 	L.ld=lab(v,"Preparo il campo di battaglia…",21)
 func _save()->void:
-	for e in [["q",qn],["cls",cls],["arm",arm],["vol",vol],["carri",carri]]:
+	for e in [["q",qn],["cls",cls],["arm",arm],["vol",vol],["carri",carri],["terza",terza]]:
 		Keys.cfg.set_value("gioco",e[0],e[1])
 	Keys.save()
 func _devtext()->void:
@@ -313,6 +317,21 @@ func _cartext()->void:
 	var a:Array=CARN[cur.att.kit]
 	var b:Array=CARN[cur.def.kit]
 	L.cart.text="Fuori epoca o fuori luogo: qui, quel giorno, non ce n’erano. I vostri %s combatterono per la prima volta il %s, i loro %s il %s. Nessuno dei tre portava un lanciafiamme."%[a[0],a[1],b[0],b[1]]
+# la propria morte: dagli occhi del soldato o da fuori
+func _terza(p:Node)->void:
+	var b:=btn(p,"",func():pass,true)
+	b.custom_minimum_size.x=330
+	b.set_meta("terza",true)
+	b.pressed.connect(func():
+		terza=not terza
+		_save()
+		_terzatext())
+	_terzatext()
+func _terzatext()->void:
+	for b in ui.find_children("*","Button",true,false):
+		if b.has_meta("terza"):
+			b.text="La tua morte: %s"%("vista da fuori" if terza else "dai tuoi occhi")
+			b.set_pressed_no_signal(terza)
 func _pick()->void:
 	_save()
 	_classes.call_deferred()
@@ -349,6 +368,8 @@ func start()->void:
 	pm.set_shader_parameter("tint",Vector3(cur.look.tint[0],cur.look.tint[1],cur.look.tint[2]))
 	post.visible=true
 	snd.start(cur.get("weather","")=="drizzle")
+	for q2 in ["lift","gain","gam"]:
+		pm.set_shader_parameter(q2,g.env.grade[q2])
 	g.warm()
 	var ta:=0.0
 	while ta<1.6 or ta<6 and Engine.get_frames_per_second()<18:
@@ -579,7 +600,9 @@ func _process(dt:float)->void:
 		return
 	var p:=g.pl
 	fade=lerpf(fade,fadeT,minf(1,dt*1.8))
-	for e in [["hurt",smoothstep(75,10,p.hp)*.85 if p.alive else (.42+.5*pow(p.dy.t/p.dy.max,2) if p.dy!=null else minf(1,.7+p.deadT*.1))],["shock",p.shock],["supp",p.supp],["dirt",p.dirt],["lens",p.lens],["seed",randf()],["heat",1.0 if p.burn>0 else 0.0],["mask",p.maskT],["gas",clampf(p.gasd*.42+(p.gasc*.35 if not p.mask else 0.0),0,1) if p.alive or p.dy!=null else 0.0],["fade",fade if p.alive else maxf(fade,1-maxf(0,p.deadT-2.6)/1.8)]]:
+	# da fuori la scena resta pulita: niente sangue sugli occhi
+	var fu:=.22 if p.outside() else 1.0
+	for e in [["hurt",smoothstep(75,10,p.hp)*.85 if p.alive else (.42+.5*pow(p.dy.t/p.dy.max,2) if p.dy!=null else minf(1,.7+p.deadT*.1))*fu],["shock",p.shock*fu],["supp",p.supp],["dirt",p.dirt if fu==1.0 else 0.0],["lens",p.lens if fu==1.0 else 0.0],["seed",randf()],["heat",1.0 if p.burn>0 else 0.0],["mask",p.maskT],["gas",clampf(p.gasd*.42+(p.gasc*.35 if not p.mask else 0.0),0,1) if p.alive or p.dy!=null else 0.0],["fade",fade if p.alive else maxf(fade,1-maxf(0,p.deadT-2.6)/1.8)]]:
 		pm.set_shader_parameter(e[0],e[1])
 	if paused:
 		return

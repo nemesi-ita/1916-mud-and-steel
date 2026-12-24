@@ -15,6 +15,7 @@ var ui
 var cam:Camera3D
 var pl:Player
 var env:Dictionary
+var mist:FogVolume=null
 var art:Art
 var fer:Fer
 var gas:Gas
@@ -73,7 +74,9 @@ func setup(scn:String,quality:int,q:Dictionary,s:Snd,u,cls:String,arm:String)->v
 	w.load_world(scn,Q)
 	sc=w.sc
 	gsc=sc
-	env=Env.make(self,sc.look,qi)
+	env=Env.make(self,sc.look,qi,sc.id)
+	if qi>1:
+		mist=Env.mist(self,sc.look,env.grade,w.hmap)
 	SBody.prep(sc)
 	fire_=Fire.new()
 	fire_.g=self
@@ -1659,6 +1662,10 @@ func _process(dt:float)->void:
 	w.update(cam.global_position)
 	fx.update(dt)
 	_weather(dt)
+	if mist:
+		var c:=cam.global_position
+		mist.position=Vector3(snappedf(c.x,.5),w.h(c.x,c.z)+1.0,snappedf(c.z,.5))
+	Env.adapt(env,w.roofed(cam.global_position.x,cam.global_position.z) and cam.global_position.y<w.h(cam.global_position.x,cam.global_position.z)+2.2,dt)
 	lt-=dt
 	if lt<0:
 		lt=.4

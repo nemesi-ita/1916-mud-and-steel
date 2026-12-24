@@ -3,6 +3,7 @@ shader_type canvas_item;
 uniform sampler2D scr : hint_screen_texture, repeat_disable, filter_linear_mipmap;
 uniform sampler2D lb;uniform sampler2D lm;
 uniform float hurt=0.0;uniform float shock=0.0;uniform float supp=0.0;uniform float dirt=0.0;uniform float lens=0.0;uniform float fade=1.0;uniform float seed=0.0;uniform float heat=0.0;uniform vec3 tint=vec3(1.0);uniform float mask=0.0;uniform float gas=0.0;
+uniform vec3 lift=vec3(0.0);uniform vec3 gain=vec3(1.0);uniform float gam=1.0; // tinta del fronte
 float h(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*7.13+p.y*3.7);}
 void fragment(){
 	vec2 uv=SCREEN_UV,c=uv-.5;float r=length(c*vec2(1.0,.82));
@@ -15,8 +16,8 @@ void fragment(){
 	// nitidezza: recupera il dettaglio ammorbidito dall'antialiasing, solo dove l'immagine e' a fuoco
 	if(lod<.35){vec2 px=SCREEN_PIXEL_SIZE;vec3 av=(textureLod(scr,uv+vec2(px.x,0.0),0.0).rgb+textureLod(scr,uv-vec2(px.x,0.0),0.0).rgb+textureLod(scr,uv+vec2(0.0,px.y),0.0).rgb+textureLod(scr,uv-vec2(0.0,px.y),0.0).rgb)*.25;k=max(k+clamp(k-av,-.07,.07)*.55*(1.0-lod/.35),0.0);}
 	k*=tint;
-	// ombre appena fredde, luci appena calde
-	float lg=dot(k,vec3(.3,.59,.11));k*=mix(vec3(.965,.995,1.035),vec3(1.025,1.0,.965),smoothstep(.06,.62,lg));float l=dot(k,vec3(.3,.59,.11));k=mix(k,vec3(l)*vec3(1.06,.96,.92),clamp(hurt*.75+shock*.4,0.0,.9));
+	// tinta propria di ogni fronte: neri, luci, mezzitoni
+	k=pow(max(k*gain+lift*(1.0-k),0.0),vec3(gam));float l=dot(k,vec3(.3,.59,.11));k=mix(k,vec3(l)*vec3(1.06,.96,.92),clamp(hurt*.75+shock*.4,0.0,.9));
 	k=mix(k,vec3(.105,.078,.050)*(.55+l*.9),md*.90);k=mix(k,vec3(.30,.006,.004)*(.35+l*1.1),bl*.88);
 	float v=smoothstep(.95,.28,r*(1.0+hurt*.55+supp*.28));k*=mix(.42,1.0,v);k=mix(k,k*vec3(1.25,.35,.30),hurt*smoothstep(.25,.75,r)*.85);
 	float n=h(FRAGCOORD.xy+fract(seed)*917.0)-.5;k+=n*(.030+.05*shock)*(1.0-l*.6);

@@ -2,8 +2,8 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://8wayvq67dkv6"
-path.bptc="res://.godot/imported/overcast.hdr-12c733cad222858ead04cb69436eda16.bptc.ctex"
+uid="uid://deabf0fywquqg"
+path.s3tc="res://.godot/imported/fx_fuoco1_b.png-5805e7031fb0969a517d8dd8505ebd13.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -11,8 +11,8 @@ metadata={
 
 [deps]
 
-source_file="res://sky/overcast.hdr"
-dest_files=["res://.godot/imported/overcast.hdr-12c733cad222858ead04cb69436eda16.bptc.ctex"]
+source_file="res://tex/fx_fuoco1_b.png"
+dest_files=["res://.godot/imported/fx_fuoco1_b.png-5805e7031fb0969a517d8dd8505ebd13.s3tc.ctex"]
 
 [params]
 
