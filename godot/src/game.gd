@@ -77,7 +77,7 @@ func setup(scn:String,quality:int,q:Dictionary,s:Snd,u,cls:String,arm:String)->v
 	env=Env.make(self,sc.look,qi,sc.id)
 	if qi>1:
 		mist=Env.mist(self,sc.look,env.grade,w.hmap)
-	SBody.prep(sc)
+	SBody.prep(sc,Q.i>1)
 	fire_=Fire.new()
 	fire_.g=self
 	cam=Camera3D.new()

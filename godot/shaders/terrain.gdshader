@@ -86,8 +86,10 @@ void fragment(){
 	float bn=n2(p*2.3+9.0)*.45+n2(p*6.1)*.33+n2(p*15.0)*.22;float bg=sp.g*(.45+1.15*bn);
 	// sulle pareti la macchia vista dall'alto si stirerebbe a strisce: restano schizzi, piu' fitti in basso
 	if(wl>.01){vec2 q=vec2(p.x+p.y,wp.y);float ws=smoothstep(.56,.74,n2(q*5.0)*.55+n2(q*vec2(17.0,8.0))*.45);bg*=mix(1.0,ws*.8,wl);}float bd=smoothstep(.30,.72,bg+(.5-hgt)*.45*step(.02,sp.g));vec3 bc=mix(vec3(.074,.0055,.0035),vec3(.018,.0025,.002),smoothstep(.30,.80,bn));a*=mix(vec3(1.0),vec3(.42,.15,.105),smoothstep(.10,.42,bg));a=mix(a,bc*(.6+.6*m.r),bd*.92);r=mix(r,mix(.34,.72,fin),bd*.9);
+	// pozza di sangue: liscia, riflette; attorno resta impregnato e opaco
+	float bp2=det>0?smoothstep(.80,.97,sp.g+(.5-hgt)*.18)*smoothstep(.09,.03,slope):0.0;if(bp2>0.0){a=mix(a,vec3(.046,.0030,.0021)*(.55+.9*bn),bp2);r=mix(r,.13,bp2);t=mix(t,vec3(0.0,0.0,1.0),bp2*.9);cav=mix(cav,1.0,bp2);ao=mix(ao,1.0,bp2);}
 	if(pud>0.0){vec3 mc=mix(vec3(.050,.038,.024),ch*.22,chalk*.6);mc*=det>0?.55:1.0;a=mix(a,mc+sp.g*vec3(.040,.0,.0),pud);r=mix(r,.03,pud);vec2 rp=vec2(n2(p*9.0+TIME*.6)-.5,n2(p*9.0+7.0-TIME*.5)-.5)*.05;if(rain>0.0){vec2 c=floor(p*5.0);float ph=fract(TIME*1.3+h2(c)*7.0);vec2 q=fract(p*5.0)-.5+(vec2(h2(c+3.0),h2(c+9.0))-.5)*.5;float d=length(q);rp+=normalize(q+1e-4)*sin((d-ph*.5)*60.0)*smoothstep(.07,.0,abs(d-ph*.5))*(1.0-ph)*.35*rain;}t=mix(t,vec3(rp,1.0),pud);N=normalize(mix(N,vec3(0,1,0),pud*.9));ao=mix(ao,1.0,pud);}
 	a*=mix(.62,1.0,smoothstep(-1.7,-.15,low));
 	vec3 T=normalize(cross(vec3(0,0,-1),N)+vec3(1e-4,0,0)),B=cross(N,T);vec3 q=normalize(T*t.x*1.25+B*t.y*1.25+N*t.z);
-	NORMAL=normalize((VIEW_MATRIX*vec4(q,0.0)).xyz);ALBEDO=a*mix(.72,1.0,cav);ROUGHNESS=clamp(r,.03,1.0);AO=ao*cav*mix(.55,1.0,smoothstep(-1.4,-.05,low));AO_LIGHT_AFFECT=.35;SPECULAR=mix(mix(.35,.18,bd),.26,pud);
+	NORMAL=normalize((VIEW_MATRIX*vec4(q,0.0)).xyz);ALBEDO=a*mix(.72,1.0,cav);ROUGHNESS=clamp(r,.03,1.0);AO=ao*cav*mix(.55,1.0,smoothstep(-1.4,-.05,low));AO_LIGHT_AFFECT=.35;SPECULAR=max(mix(mix(.35,.18,bd),.26,pud),bp2*.26);
 }

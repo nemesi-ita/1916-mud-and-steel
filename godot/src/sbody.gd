@@ -31,13 +31,16 @@ var held:=false # posa congelata dopo il ragdoll
 static func M(n:String)->Mesh:
 	if not meshes.has(n): meshes[n]=load("res://res/%s.res"%n)
 	return meshes[n]
-static func prep(sc:Dictionary)->void:
+static var fine:=false
+static func prep(sc:Dictionary,hi:=false)->void:
+	fine=hi
+	hel.clear()
 	if info.is_empty(): info=JSON.parse_string(FileAccess.get_file_as_string("res://res/soldier.json"));lib=load("res://res/anim.res")
 	mats.clear()
 	for g in ["corpo","carne","mani"]:
 		var m:=ShaderMaterial.new();m.shader=load("res://shaders/soldier.gdshader")
 		for e in [["skin0","sold_a0"],["skin1","sold_a1"],["skin2","sold_a2"],["skin_n","sold_n0"],["cloth_l","sold_a3"],["cloth_n","sold_n1"],["boot_l","sold_a4"],["boot_n","sold_n2"],["misc_t","sold_a5"],["wool_d","caban_d"],["wool_n","caban_n"]]: m.set_shader_parameter(e[0],load("res://tex/%s.webp"%e[1]))
-		m.set_shader_parameter("flesh_t",load("res://tex/flesh.png"));m.set_shader_parameter("gore_mesh",g=="carne")
+		m.set_shader_parameter("flesh_t",load("res://tex/flesh.png"));m.set_shader_parameter("gore_mesh",g=="carne");m.set_shader_parameter("det",1 if hi else 0)
 		m.set_shader_parameter("mud_c",Color(sc.ground.mud).srgb_to_linear()*.8);m.set_shader_parameter("snow",sc.ground.snow*.62 if g=="corpo" else 0.0);m.set_shader_parameter("wet",clampf(sc.ground.wet,0,1));mats[g]=m
 func setup(k:String,v:float)->void:
 	kit=k;st.x=v;sk=Skeleton3D.new();sk.name="S";add_child(sk)
@@ -63,6 +66,12 @@ static func helm_mesh(k:String)->Node3D:
 	if not hel.has(k):
 		var mi:MeshInstance3D=s.find_children("*","MeshInstance3D",true,false)[0];var m:StandardMaterial3D=mi.get_active_material(0).duplicate();m.albedo_color=e[2];m.cull_mode=BaseMaterial3D.CULL_DISABLED;hel[k]=m
 		if k=="uk": m.metallic=.2;m.roughness=.8
+		if fine:
+			var q:=ShaderMaterial.new()
+			q.shader=load("res://shaders/helm.gdshader")
+			var t:Color={"uk":Color(.52,.47,.30),"deS":Color(.60,.63,.52),"fr":Color(.62,.71,.84)}[k]
+			for a in [["ta",m.albedo_texture],["tn",m.normal_texture],["tint",Vector3(t.r,t.g,t.b)],["mud",mats.corpo.get_shader_parameter("mud_c")],["wet",mats.corpo.get_shader_parameter("wet")],["snow",mats.corpo.get_shader_parameter("snow")]]: q.set_shader_parameter(a[0],a[1])
+			hel[k]=q
 	for mi in s.find_children("*","MeshInstance3D",true,false): mi.material_override=hel[k];mi.visibility_range_end=130.0*lodk
 	return n
 func _helmet()->void:
