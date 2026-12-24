@@ -47,8 +47,25 @@ func _sys(n:String,sh:String,tex:String,amount:int,pr:Dictionary,mt:Dictionary)-
 		s.set_shader_parameter("tex",load("res://tex/%s.png"%tex))
 	for k in mt:
 		s.set_shader_parameter(k,mt[k])
-	q.material=s
-	p.draw_pass_1=q
+	if n=="clod":
+		# zolle vere, sfaccettate, che rotolano in aria
+		var sm:=SphereMesh.new()
+		sm.radius=1.0;sm.height=2.0;sm.radial_segments=6;sm.rings=3
+		var a:=sm.get_mesh_arrays()
+		var P:PackedVector3Array=a[Mesh.ARRAY_VERTEX]
+		for i in P.size(): P[i]*=1.0+.7*g.w.noise.get_noise_3dv(P[i]*2.1)
+		var st:=SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st.set_smooth_group(-1)
+		for i in a[Mesh.ARRAY_INDEX]: st.add_vertex(P[i])
+		st.generate_normals()
+		var am:=st.commit()
+		am.surface_set_material(0,s)
+		s.set_shader_parameter("tex",load("res://tex/brown_mud_rocks_01_d.webp"))
+		p.draw_pass_1=am
+	else:
+		q.material=s
+		p.draw_pass_1=q
 	add_child(p)
 	P[n]=p
 func setup(game:Game)->void:

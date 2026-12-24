@@ -287,9 +287,21 @@ func _mat(d:Dictionary,kind:String)->Material:
 	if n!="": m.set_shader_parameter("td",_t(n+"_d"));m.set_shader_parameter("tn",_t(n+"_n"));m.set_shader_parameter("tm",_t(n+"_m"))
 	return m
 func _multi(mesh:Mesh,mat:Material,buf:PackedFloat32Array,n:int,o:Dictionary)->MultiMesh:
+	if n>40 and o.dyn:
+		var by:={}
+		for k in n:
+			var c:=Vector2i(floori(buf[k*12+3]/34.0),floori(buf[k*12+11]/34.0))
+			if not by.has(c): by[c]=PackedFloat32Array()
+			by[c].append_array(buf.slice(k*12,k*12+12))
+		if by.size()>1:
+			var r:MultiMesh
+			for c in by: r=_multi1(mesh,mat,by[c],by[c].size()/12,o)
+			return r
+	return _multi1(mesh,mat,buf,n,o)
+func _multi1(mesh:Mesh,mat:Material,buf:PackedFloat32Array,n:int,o:Dictionary)->MultiMesh:
 	var mm:=MultiMesh.new();mm.transform_format=MultiMesh.TRANSFORM_3D;mm.mesh=mesh;mm.instance_count=n;mm.buffer=buf;var i:=MultiMeshInstance3D.new();i.multimesh=mm;if mat: i.material_override=mat
 	i.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if o.cast else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if o.far>0: i.visibility_range_end=o.far*Q.lod+28
+	if o.far>0 and o.far<150: i.visibility_range_end=o.far*Q.lod+48
 	add_child(i)
 	if o.dyn:
 		var P:=PackedVector3Array();var bb:=AABB(Vector3(buf[3],buf[7],buf[11]),Vector3.ZERO)
@@ -305,12 +317,213 @@ static func model_mesh(n:String)->Array: # [mesh, trasformata]
 		var t:=Transform3D();var q:Node=m;while q!=null and q is Node3D: t=q.transform*t;q=q.get_parent()
 		out.append([m.mesh,t])
 	s.free();return out
+# albero abbattuto dalle granate: parte dal tronco semplice e ne tiene altezza, spessore e pendenza,
+# poi aggiunge radici, corteccia gonfia, schegge di legno vivo sulla rottura e rami spezzati. UV2.x = legno nudo
+func _snag(src:ArrayMesh)->ArrayMesh:
+	var O:PackedVector3Array=src.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	if O.size()<70: return src
+	var V:=PackedVector3Array()
+	var U:=PackedVector2Array()
+	var B:=PackedVector2Array()
+	var I:=PackedInt32Array()
+	var C:=[]
+	var R:=[]
+	for j in 6:
+		var c:=Vector3.ZERO
+		for i in 9: c+=O[j*10+i]
+		c/=9.0
+		var r:=0.0
+		for i in 9: r+=Vector2(O[j*10+i].x-c.x,O[j*10+i].z-c.z).length()
+		C.append(c)
+		R.append(r/9.0/(1.35 if j==0 else 1.0))
+	var top:=1e9
+	var jag:=0.0
+	for i in 9:
+		top=minf(top,O[60+i].y)
+		jag=maxf(jag,O[60+i].y)
+	var dir:Vector3=(C[5]-C[4]).normalized()
+	C.append(C[5]+dir*(top-C[5].y))
+	R.append(R[5]*.95)
+	var h:float=C[6].y
+	var ax:=func(y:float)->Array:
+		var k:=0
+		while k<5 and C[k+1].y<y: k+=1
+		var t:=clampf((y-C[k].y)/maxf(.01,C[k+1].y-C[k].y),0,1.2)
+		return [C[k].lerp(C[k+1],t),lerpf(R[k],R[k+1],t)]
+	var n:=14
+	var sd:=randf()*50.0
+	var rn:=16
+	for j in rn+1:
+		var t:=float(j)/rn
+		var y:=h*pow(t,1.35)
+		var e:Array=ax.call(y)
+		for i in n+1:
+			var a:=(i%n)*TAU/n
+			var w:=Vector3(cos(a),0,sin(a))
+			var root:=exp(-y*2.6)*(.35+1.1*pow(.5+.5*cos(a*4.0+sd+sin(a)*1.3),2.0))
+			var q:float=e[1]*(1.0+root+.13*noise.get_noise_3d(w.x*1.6+sd,y*.9,w.z*1.6)+.07*noise.get_noise_3d(w.x*5.0,y*3.0+sd,w.z*5.0))
+			V.append(e[0]+w*q+Vector3(0,.16*noise.get_noise_2d(a*3.0,sd)*t,0))
+			U.append(Vector2(float(i)/n*1.4,y*.55))
+			B.append(Vector2(0.0,y))
+	for j in rn: for i in n:
+		var o:=j*(n+1)+i
+		I.append_array([o,o+1,o+n+1,o+1,o+n+2,o+n+1])
+	var spike:=func(b:Vector3,d:Vector3,l:float,wd:float,bare:float)->void:
+		var x:=d.cross(Vector3(.3,.2,.9)).normalized()*wd
+		var z:=d.cross(x).normalized()*wd*.6
+		var o:=V.size()
+		for q in 4:
+			var u:=float(q)*.25*TAU
+			V.append(b+x*cos(u)+z*sin(u))
+			U.append(Vector2(q*.12,b.y*.55))
+			B.append(Vector2(bare*.7,b.y))
+		for q in 4:
+			var u:=float(q)*.25*TAU
+			V.append(b+d*l*.55+(x*cos(u)+z*sin(u))*.62)
+			U.append(Vector2(q*.12,b.y*.55+l*.3))
+			B.append(Vector2(bare,b.y+l*.5))
+		V.append(b+d*l)
+		U.append(Vector2(.2,b.y*.55+l*.55))
+		B.append(Vector2(bare,b.y+l))
+		for q in 4:
+			var q1:=(q+1)%4
+			I.append_array([o+q,o+4+q,o+q1,o+q1,o+4+q,o+4+q1,o+4+q,o+8,o+4+q1])
+	# rottura: corona di schegge, alta da un lato
+	var hi:=randf()*TAU
+	var e6:Array=ax.call(h)
+	for k in 30:
+		var a:=randf()*TAU
+		var rr:float=sqrt(randf())
+		var p:Vector3=e6[0]+Vector3(cos(a),0,sin(a))*e6[1]*rr*.92-dir*.22
+		var tall:float=pow(.5+.5*cos(a-hi),1.6)*rr
+		spike.call(p,(dir+Vector3(cos(a),0,sin(a))*rnd(-.02,.14)).normalized(),.26+(jag-top+.28)*(.18+.9*tall)*rnd(.5,1.0),rnd(.014,.040)*(1.0+e6[1]*2.0),1.0 if rr<.86 else .35)
+	# rami: tronconi curvi, metà finiscono spezzati, con rametti
+	var bn:int=(O.size()-70)/34
+	var limb:=func(b:Vector3,d:Vector3,l:float,r0:float,segs:int)->Array:
+		var o:=V.size()
+		var p:=b
+		var pts:=[]
+		for q in segs+1:
+			var t:=float(q)/segs
+			var x:=d.cross(Vector3(.21,.35,.9)).normalized()
+			var z:=d.cross(x).normalized()
+			var r:float=r0*(1.0-.72*t)*(1.35 if q==0 else 1.0)
+			for i in 6:
+				var u:=i*TAU/5
+				V.append(p+(x*cos(u)+z*sin(u))*r)
+				U.append(Vector2(i*.12,t*l*.55))
+				B.append(Vector2(0,b.y))
+			pts.append([p,d,r])
+			d=(d+rv3(.26)+Vector3(0,.07,0)).normalized()
+			p+=d*l/segs
+		for q in segs: for i in 5:
+			var k:=o+q*6+i
+			I.append_array([k,k+6,k+1,k+1,k+6,k+7])
+		return pts
+	for b in bn:
+		var o:=70+b*34
+		var lo:=Vector3.ZERO
+		var tip:=Vector3.ZERO
+		for i in 6:
+			tip+=O[o+i]
+			lo+=O[o+6+i]
+		tip/=6.0
+		lo/=6.0
+		if tip.y<lo.y-.4: continue
+		var d:=(tip-lo).normalized()
+		var l:=lo.distance_to(tip)
+		var P:Array=limb.call(lo,d,l,rnd(.030,.052),5)
+		for c in 3:
+			spike.call(P[5][0]-P[5][1]*.03,(P[5][1]+rv3(.2)).normalized(),rnd(.08,.24),rnd(.006,.012),1.0)
+		for c in int(rnd(1,4)):
+			var q:Array=P[randi_range(1,4)]
+			limb.call(q[0],(q[1]+rv3(1.1)).normalized(),l*rnd(.18,.5),q[2]*.5,3)
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in V.size():
+		st.set_uv(U[i])
+		st.set_uv2(B[i])
+		st.add_vertex(V[i])
+	for i in I: st.add_index(i)
+	st.generate_normals()
+	st.generate_tangents()
+	return st.commit()
+# graticcio: diciannove rami tondi intrecciati a tre paletti, punte tagliate e mozziconi
+func _wattle()->ArrayMesh:
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c:=[0]
+	var rod:=func(pts:PackedVector3Array,r0:float,r1:float,id:float,sides:int)->void:
+		var m:=pts.size()
+		var o:int=c[0]
+		for j in m:
+			var d:=(pts[mini(j+1,m-1)]-pts[maxi(j-1,0)]).normalized()
+			var a:=d.cross(Vector3(.13,.31,.94) if absf(d.z)<.8 else Vector3.UP).normalized()
+			var b:=d.cross(a)
+			var r:=lerpf(r0,r1,float(j)/(m-1))*(1.0+.22*noise.get_noise_2d(id*9.0,j*2.3))
+			for i in sides+1:
+				var u:=(i%sides)*TAU/sides
+				st.set_uv(Vector2(float(i)/sides*.32,pts[j].distance_to(pts[0])*.75))
+				st.set_uv2(Vector2(id,0))
+				st.set_normal(a*cos(u)+b*sin(u))
+				st.add_vertex(pts[j]+(a*cos(u)+b*sin(u))*r)
+		for j in m-1: for i in sides:
+			var k:=o+j*(sides+1)+i
+			for q in [k,k+sides+1,k+1,k+1,k+sides+1,k+sides+2]: st.add_index(q)
+		o+=m*(sides+1)
+		# tagli obliqui alle due estremita'
+		for e in 2:
+			var j:=0 if e==0 else m-1
+			var d:=(pts[1]-pts[0]).normalized()*-1.0 if e==0 else (pts[m-1]-pts[m-2]).normalized()
+			var a:=d.cross(Vector3(.13,.31,.94) if absf(d.z)<.8 else Vector3.UP).normalized()
+			var b:=d.cross(a)
+			var r:=(r0 if e==0 else r1)*1.08
+			for i in sides+1:
+				var u:=(i%sides)*TAU/sides
+				var p:=pts[j]+(a*cos(u)+b*sin(u))*r+d*r*.6*cos(u)
+				if i==sides: p=pts[j]
+				st.set_uv(Vector2(cos(u)*.05,sin(u)*.05))
+				st.set_uv2(Vector2(id,1))
+				st.set_normal(d)
+				st.add_vertex(p)
+			for i in sides:
+				for q in [o+sides,o+(i+1)%sides,o+i]: st.add_index(q)
+			o+=sides+1
+		c[0]=o
+	for i in 19:
+		var P:=PackedVector3Array()
+		var l:=-rnd(.545,.625)
+		var r2:=rnd(.545,.625)
+		var y:=-.67+i*.074+(((i*7)%3)-1)*.007
+		for k in 13:
+			var x:=lerpf(l,r2,k/12.0)
+			P.append(Vector3(x,y+rnd(-.006,.006),.030*sin(x*8.27+(i%2)*PI)))
+		var a:=.031+.0045*((i*5)%3)
+		var fl:=i%2==0
+		rod.call(P,a*(1.14 if fl else .80),a*(.80 if fl else 1.14),float(i),7)
+		if randf()<.35:
+			var q:=P[randi_range(2,10)]
+			var d:=Vector3(rnd(-.5,.5),rnd(-.2,.6),.9 if randf()<.8 else -.9).normalized()
+			rod.call(PackedVector3Array([q,q+d*.05,q+d*rnd(.07,.11)]),.012,.008,float(i),5)
+	for k in 3:
+		var x:float=[-.38,0,.38][k]
+		rod.call(PackedVector3Array([Vector3(x,-.73,0),Vector3(x+rnd(-.01,.01),0,0),Vector3(x+rnd(-.015,.015),rnd(.74,.82),0)]),.029,.024,30.0+k,7)
+	st.generate_tangents()
+	return st.commit()
+static func rv3(k:float)->Vector3: return Vector3(randf()-.5,randf()-.5,randf()-.5)*2.0*k
 func _props()->void:
 	var bag:Mesh=model_mesh("sandbag")[0][0];var mk:={}
 	for i in J.inst:
 		var kind:String=i.kind;var key:="%d/%s/%s"%[i.g,i.mat.map,kind];if not mk.has(key):
 			var me:Mesh=_geo(i.g);var ma:=_mat(i.mat,kind)
 			if kind=="bag": me=_plump(bag);var bm:StandardMaterial3D=bag.surface_get_material(0);ma.set_shader_parameter("flat_tex",false);ma.set_shader_parameter("td",bm.albedo_texture);ma.set_shader_parameter("tn",bm.normal_texture);ma.set_shader_parameter("tm",_t("hessian_230_m"));ma.set_shader_parameter("rep",Vector2.ONE);ma.set_shader_parameter("slide",0.0);ma.set_shader_parameter("tint",Vector3(1.15,1.05,.84) if sc.ground.chalk>.5 else Vector3(.92,.84,.66))
+			if kind=="" and i.mat.map=="bark_brown_02" and Q.i>1 and _slice(J.geo[i.g].p).size()>=70*12:
+				me=_snag(me)
+				ma.set_shader_parameter("kind",5)
+			if kind=="wattle" and Q.i>1:
+				if meshes.has("wattle"): me=meshes["wattle"]
+				else: me=_wattle()
+				ma.set_shader_parameter("kind",6)
 			mk[key]=[me,ma];if kind!="": meshes[kind]=me;mats_kind[kind]=ma
 		_multi(mk[key][0],mk[key][1],_slice(i.x).to_float32_array(),i.n,i)
 	for m in J.models:
@@ -356,22 +569,111 @@ func _far()->void:
 	var base:="burned_ground_01" if g.snow>.3 else "brown_mud_03"
 	for e in [["ta",_t(base+"_d")],["ma",_t(base+"_m")],["tb",_t("snow_02_d" if g.snow>.3 else "sparse_grass_d")],["chalk",g.chalk],["grass",g.grass],["snow",g.snow],["wet",g.wet],["shell",.25 if g.chalk>.5 else 1.0]]: s.set_shader_parameter(e[0],e[1])
 	i.material_override=s;i.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(i)
+# ciuffo: fili sottili e curvi, qualche filo secco spezzato, spighe; nb fili, ns tratti per filo, lw larghezza, sz ampiezza
+func _tuft(nb:int,ns:int,lw:float,sz:float,ears:int)->ArrayMesh:
+	var V:=PackedVector3Array()
+	var N:=PackedVector3Array()
+	var U:=PackedVector2Array()
+	var U2:=PackedVector2Array()
+	var I:=PackedInt32Array()
+	for b in nb+ears:
+		var ear:=b>=nb
+		var a:=randf()*TAU
+		var q:=Vector3(rnd(-.18,.18)*sz,0,rnd(-.18,.18)*sz)
+		var y:float=(.08+pow(randf(),2)*.30)*(1.0 if sz<1.5 else 1.3) if not ear else rnd(.34,.46)
+		var wd:float=rnd(.6,1.25)*lw if not ear else .0016
+		var l:float=rnd(.03,.16)*(1.0 if not ear else .45)
+		var brk:=.55 if not ear and randf()<.16 else 9.0 # filo piegato a meta'
+		var c:=cos(a)
+		var sn:=sin(a)
+		var o:=V.size()
+		var id:=randf()
+		var kind:=2.0 if ear else 0.0
+		for k in ns+1:
+			var t:=float(k)/ns
+			var h:=y*t
+			var out:=l*t*t
+			if t>brk:
+				h=y*(brk-(t-brk)*.7)
+				out=l*brk*brk+(t-brk)*y*.8
+			var p:=q+Vector3(sn*out,h,c*out)
+			var ww:float=wd*(1.0-pow(t,1.7)*.92)
+			if ear and t>.7: ww=.0065 if k<ns else .001
+			var side:=Vector3(c,0,-sn)*ww
+			var nn:=Vector3(sn,.35,c).normalized()
+			if k==ns:
+				V.append(p)
+				N.append(nn)
+				U.append(Vector2(t,kind))
+				U2.append(Vector2(id,0))
+			else:
+				for e in [-1.0,1.0]:
+					V.append(p+side*e)
+					N.append((nn+Vector3(c,0,-sn)*e*.5).normalized())
+					U.append(Vector2(t,kind))
+					U2.append(Vector2(id,0))
+				if k<ns-1: I.append_array([o+k*2,o+k*2+1,o+k*2+2,o+k*2+1,o+k*2+3,o+k*2+2])
+				else: I.append_array([o+k*2,o+k*2+1,o+k*2+2])
+	var a:=[]
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX]=V;a[Mesh.ARRAY_NORMAL]=N;a[Mesh.ARRAY_TEX_UV]=U;a[Mesh.ARRAY_TEX_UV2]=U2;a[Mesh.ARRAY_INDEX]=I
+	var m:=ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,a)
+	return m
+func _poppy()->ArrayMesh:
+	var V:=PackedVector3Array()
+	var N:=PackedVector3Array()
+	var U:=PackedVector2Array()
+	var U2:=PackedVector2Array()
+	var I:=PackedInt32Array()
+	for f in 3:
+		var x:=rnd(-.15,.15)
+		var z:=rnd(-.15,.15)
+		var y:=rnd(.25,.45)
+		var o:=V.size()
+		V.append_array([Vector3(x-.004,0,z),Vector3(x+.004,0,z),Vector3(x,y,z)])
+		U.append_array([Vector2(0,0),Vector2(0,0),Vector2(1,0)])
+		I.append_array([o,o+1,o+2])
+		# corolla a coppa: quattro petali larghi, sovrapposti, con l'orlo ondulato
+		for k in 4:
+			var a:=k*TAU/4+f
+			var q:=V.size()
+			V.append(Vector3(x,y-.004,z))
+			U.append(Vector2(0,1))
+			for e in 4:
+				var b:=a+(e-1.5)*.62
+				var r:=.021+.003*(e%2)
+				V.append(Vector3(x+cos(b)*r,y+.030+.007*(e%2)+.005*(k%2),z+sin(b)*r))
+				U.append(Vector2(1,1))
+			I.append_array([q,q+1,q+2,q,q+2,q+3,q,q+3,q+4])
+	for i in V.size():
+		N.append(Vector3.UP)
+		U2.append(Vector2.ZERO)
+	var a:=[]
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX]=V;a[Mesh.ARRAY_NORMAL]=N;a[Mesh.ARRAY_TEX_UV]=U;a[Mesh.ARRAY_TEX_UV2]=U2;a[Mesh.ARRAY_INDEX]=I
+	var m:=ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,a)
+	return m
+var carpets:Array[Carpet]=[]
+func _carpet(g:ShaderMaterial,ms:Array,count:int,S:float,n:int,lodd:float)->void:
+	g.set_shader_parameter("S",S)
+	gmat.append(g)
+	var c:=Carpet.new()
+	add_child(c)
+	c.setup(self,g,ms,count,S,n,lodd)
+	carpets.append(c)
+func _gmat(sh:String,ps:Array)->ShaderMaterial:
+	var g:=ShaderMaterial.new()
+	g.shader=load("res://shaders/%s.gdshader"%sh)
+	for e in [["hmap",hmap],["splat",vp.get_texture()],["grass",sc.ground.grass]]+ps: g.set_shader_parameter(e[0],e[1])
+	return g
 func _grass()->void:
-	for e in [[int(Q.grass),46.0,false,1.0],[int(Q.grass*.8),120.0,false,1.8]]+([[int(Q.grass/9),46.0,true,1.0]] if sc.ground.poppy else []):
-		var V:=PackedVector3Array();var U:=PackedVector2Array();var I:=PackedInt32Array()
-		if e[2]:
-			for f in 3:
-				var x:=rnd(-.15,.15);var z:=rnd(-.15,.15);var y:=rnd(.25,.45);var o:=V.size();V.append_array([Vector3(x-.006,0,z),Vector3(x+.006,0,z),Vector3(x,y,z)]);U.append_array([Vector2(0,0),Vector2(0,0),Vector2(1,0)]);I.append_array([o,o+1,o+2])
-				for k in 5: var a:=k*1.257;var b:=a+1.35;var q:=V.size();V.append_array([Vector3(x,y-.004,z),Vector3(x+cos(a)*.017,y+.022,z+sin(a)*.017),Vector3(x+cos((a+b)*.5)*.021,y+.027,z+sin((a+b)*.5)*.021),Vector3(x+cos(b)*.017,y+.022,z+sin(b)*.017)]);U.append_array([Vector2(0,1),Vector2(1,1),Vector2(1,1),Vector2(1,1)]);I.append_array([q,q+1,q+2,q,q+2,q+3])
-		else:
-			for b in 11 if e[1]<50 else 7:
-				var a:=randf()*6.28;var x:float=rnd(-.18,.18)*e[3];var z:float=rnd(-.18,.18)*e[3];var y:float=(.08+pow(randf(),2)*.30)*(1.0 if e[1]<50 else 1.3);var w:float=rnd(.005,.010)*(1.0 if e[1]<50 else 2.6);var l:=rnd(.03,.16);var c:=cos(a);var s:=sin(a);var o:=V.size()
-				for j in 2: var t:=j*.55;V.append_array([Vector3(x-c*w*(1-t*.4)+s*l*t*t,y*t,z+s*w*(1-t*.4)+c*l*t*t),Vector3(x+c*w*(1-t*.4)+s*l*t*t,y*t,z-s*w*(1-t*.4)+c*l*t*t)]);U.append_array([Vector2(t,0),Vector2(t,0)])
-				V.append(Vector3(x+s*l,y,z+c*l));U.append(Vector2(1,0));I.append_array([o,o+1,o+2,o+1,o+3,o+2,o+2,o+3,o+4])
-		var a:=[];a.resize(Mesh.ARRAY_MAX);a[Mesh.ARRAY_VERTEX]=V;var N:=PackedVector3Array();N.resize(V.size());N.fill(Vector3.UP);a[Mesh.ARRAY_NORMAL]=N;a[Mesh.ARRAY_TEX_UV]=U;a[Mesh.ARRAY_INDEX]=I;var m:=ArrayMesh.new();m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,a)
-		var mm:=MultiMesh.new();mm.transform_format=MultiMesh.TRANSFORM_3D;mm.use_custom_data=true;mm.mesh=m;mm.instance_count=e[0];for i in e[0]: mm.set_instance_transform(i,Transform3D());mm.set_instance_custom_data(i,Color(randf(),randf(),randf(),randf()))
-		var g:=ShaderMaterial.new();g.shader=load("res://shaders/grass.gdshader");g.set_shader_parameter("hmap",hmap);g.set_shader_parameter("splat",vp.get_texture());g.set_shader_parameter("S",e[1]);g.set_shader_parameter("grass",sc.ground.grass);g.set_shader_parameter("poppy",e[2]);gmat.append(g)
-		var i:=MultiMeshInstance3D.new();i.multimesh=mm;i.material_override=g;i.custom_aabb=AABB(Vector3(-100,-30,-200),Vector3(200,80,400));i.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(i)
+	var hi:bool=Q.i>1
+	_carpet(_gmat("grass",[]),[_tuft(22 if hi else 12,4 if hi else 3,.0056 if hi else .0065,1.0,3),_tuft(13 if hi else 11,2,.0080,1.0,2)],int(Q.grass*(1.4 if hi else 1.0)),46.0,8,11.0)
+	# strato largo: comincia dove quello fitto si dirada
+	_carpet(_gmat("grass",[["inner",9.0]]),[_tuft(8,2,.019,1.8,1)],int(Q.grass*.8),120.0,14,0.0)
+	if sc.ground.poppy: _carpet(_gmat("grass",[["poppy",true]]),[_poppy()],int(Q.grass/9),46.0,6,0.0)
 # sacco pieno: piu' alto e panciuto del modello, con il fondo piatto
 func _plump(b:Mesh)->ArrayMesh:
 	var a:=b.surface_get_arrays(0)
@@ -463,19 +765,11 @@ func _clods()->void:
 	st.set_smooth_group(-1)
 	for i in a[Mesh.ARRAY_INDEX]: st.add_vertex(P[i])
 	st.generate_normals()
-	var mm:=MultiMesh.new()
-	mm.transform_format=MultiMesh.TRANSFORM_3D;mm.use_custom_data=true;mm.mesh=st.commit();mm.instance_count=n
-	for i in n: mm.set_instance_transform(i,Transform3D());mm.set_instance_custom_data(i,Color(randf(),randf(),randf(),randf()))
-	var g:=ShaderMaterial.new()
-	g.shader=load("res://shaders/clod.gdshader")
-	for e in [["hmap",hmap],["splat",vp.get_texture()],["td",_t("brown_mud_rocks_01_d")],["grass",sc.ground.grass],["chalk",sc.ground.chalk],["snow",sc.ground.snow],["wet",sc.ground.wet]]: g.set_shader_parameter(e[0],e[1])
-	gmat.append(g)
-	var i:=MultiMeshInstance3D.new()
-	i.multimesh=mm;i.material_override=g;i.custom_aabb=AABB(Vector3(-100,-30,-200),Vector3(200,80,400));i.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(i)
+	_carpet(_gmat("clod",[["td",_t("brown_mud_rocks_01_d")],["tn",_t("brown_mud_rocks_01_n")],["chalk",sc.ground.chalk],["snow",sc.ground.snow],["wet",sc.ground.wet]]),[st.commit()],n,36.0,6,0.0)
 func update(cam:Vector3)->void:
 	if dirty: hmap.update(img);dirty=false
 	for g in gmat: g.set_shader_parameter("cam",Vector2(cam.x,cam.z))
+	for c in carpets: c.update(Vector2(cam.x,cam.z))
 	if not stq.is_empty():
 		var k:float=vp.size.y/D;var n:=mini(stq.size(),2500);var l:=stq.slice(0,n);for s in l: if s.size()<9: s.append(k)
 		stq=stq.slice(n);painter.q=l;painter.queue_redraw();vp.render_target_update_mode=SubViewport.UPDATE_ONCE
