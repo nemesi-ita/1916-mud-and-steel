@@ -3,7 +3,7 @@ class_name Env
 # qui si decide come il motore li traduce, cioe' quale cielo, quanto contrasto e quale tinta
 # u = ascissa del sole nel panorama (tools/godot/cielo.mjs): il cielo ruota finche' coincide con la luce
 const C:={
-	"somme_uk":{"sky":"alba","u":.5996,"ex":.74,"sun":1.75,"amb":.60,"bg":.80,"neb":.46,"aer":.42,"con":1.13,"lift":Vector3(-.006,.000,.012),"gain":Vector3(1.03,1.0,.965),"gam":1.05,"mist":.7},
+	"somme_uk":{"sky":"alba","u":.5996,"ex":.74,"sun":1.75,"amb":.60,"bg":.80,"neb":.44,"aer":.34,"vol":.62,"con":1.13,"lift":Vector3(-.006,.000,.012),"gain":Vector3(1.03,1.0,.965),"gam":1.05,"mist":.5},
 	"somme_de":{"sky":"tramonto","u":.6047,"ex":.90,"sun":1.65,"amb":.70,"bg":.86,"neb":.70,"aer":.60,"con":1.10,"lift":Vector3(.000,.000,.012),"gain":Vector3(1.02,.99,.97),"gam":1.05,"mist":.8},
 	"verdun_de":{"sky":"pioggia","u":.4668,"ex":.92,"sun":1.55,"amb":.82,"bg":.95,"neb":.85,"aer":.55,"con":1.12,"lift":Vector3(-.004,.000,.008),"gain":Vector3(.985,1.0,1.025),"gam":1.06,"mist":.6},
 	"verdun_fr":{"sky":"pioggia","u":.4668,"ex":.90,"sun":2.1,"amb":.78,"bg":.92,"neb":.88,"aer":.50,"con":1.16,"lift":Vector3(-.006,-.004,.000),"gain":Vector3(1.02,1.0,.96),"gam":1.12,"mist":.8}}
@@ -76,7 +76,8 @@ static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk")->Dictionary:
 	s.light_color=Color(L.sunC)
 	s.light_energy=L.sunI*.62*k.sun
 	s.light_angular_distance=(.55 if L.sunI>2 else 1.6) if q>2 else 0.0
-	s.light_volumetric_fog_energy=.95*L.rays
+	# vol: il controluce non deve nascondere chi avanza (misurato con vista in dev/test.gd)
+	s.light_volumetric_fog_energy=.95*L.rays*k.get("vol",1.0)
 	s.shadow_enabled=true
 	var i:=clampi(q,0,3)
 	s.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if hi else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS

@@ -740,9 +740,10 @@ func _gmat(sh:String,ps:Array)->ShaderMaterial:
 	return g
 func _grass()->void:
 	var hi:bool=Q.i>1
-	_carpet(_gmat("grass",[]),[_tuft(22 if hi else 12,4 if hi else 3,.0056 if hi else .0065,1.0,3),_tuft(12 if hi else 11,2,.0084,1.0,2),_tuft(9,1,.0125,1.0,0)],int(Q.grass*(1.3 if hi else 1.0)),46.0,8,[7.5,14.0])
+	if hi: _carpet(_gmat("grass",[]),[_tuft(22,4,.0056,1.0,3),_tuft(12,2,.0084,1.0,2),_tuft(9,1,.0125,1.0,0)],int(Q.grass*1.3),46.0,8,[7.5,14.0])
+	else: _carpet(_gmat("grass",[]),[_tuft(11,2,.0080,1.0,2),_tuft(8,1,.0135,1.0,0)],int(Q.grass),46.0,8,[11.0])
 	# strato largo: comincia dove quello fitto si dirada
-	_carpet(_gmat("grass",[["inner",9.0]]),[_tuft(8,2,.019,1.8,1),_tuft(6,1,.029,1.8,0)],int(Q.grass*.8),120.0,14,[26.0])
+	_carpet(_gmat("grass",[["inner",9.0]]),[_tuft(9,2,.021,1.9,1),_tuft(9,1,.036,2.1,0)],int(Q.grass*.8),120.0,14,[26.0])
 	if sc.ground.poppy: _carpet(_gmat("grass",[["poppy",true]]),[_poppy()],int(Q.grass/9),46.0,6,[])
 # sacco pieno: piu' alto e panciuto del modello, con il fondo piatto
 func _plump(b:Mesh)->ArrayMesh:

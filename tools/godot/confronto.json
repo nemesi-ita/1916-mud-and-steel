@@ -1,0 +1,31 @@
+{
+ "intro": "A sinistra la versione di partenza, a destra quella di oggi, stesse inquadrature in qualità Alta a 1920×1080. Un clic apre l'immagine intera.",
+ "misura": "Ryzen 7 2700X e Radeon RX 580, 1920×1080, sincronia verticale spenta. Tre punti per fronte: campo aperto, dentro la trincea, battaglia in corso. In grigio prima, poi dopo: verde se sale di oltre il 3%, arancio se scende di oltre il 3%. Cinema prima non esisteva e non ha un obiettivo di fluidità. In battaglia il valore dipende da quante granate cadono vicino: a Douaumont in Alta quattro prove hanno dato fra 42 e 53, in tabella c’è la media.",
+ "cambiato": [
+  "<b>Luce e cielo:</b> cieli fotografici diversi per ogni fronte con il sole al posto giusto, foschia bassa che resta in buche e trincee, ombre di contatto, occhio che si abitua entrando e uscendo dai ricoveri.",
+  "<b>Esplosioni:</b> fumo, fuoco e terra vengono da simulazioni di fluidi fatte apposta, illuminate dal sole e dai lampi. Ogni scoppio ha lampo, palla di fuoco, terra scagliata, anello di polvere, schegge con la scia; cambia con il calibro e con gesso, fango, neve, acqua.",
+  "<b>Terreno:</b> rilievo vicino all'occhio, fango asciutto e bagnato distinti, orme, sponde intrise, acqua scura che riflette il cielo, colline lontane con gli stessi colori del campo.",
+  "<b>Vegetazione e trincee:</b> erba a fili sottili piegata dalle raffiche, tronchi scheggiati con legno vivo, graticcio di rami veri, zolle in volo tridimensionali.",
+  "<b>Soldati:</b> pelle con pori e fuliggine, lana con la trama, pieghe ai gomiti e alle ginocchia, elmi verniciati opachi e graffiati, mani segnate.",
+  "<b>Sangue:</b> stessi eventi e stessa quantità; fresco è lucido, poi scurisce e viene assorbito da stoffa e terra.",
+  "<b>Immagine finale:</b> più nitida quando si gira la camera, arma appena sfocata mentre si mira, schizzi sull'obiettivo fuori fuoco.",
+  "<b>Morte in terza persona:</b> si sceglie nella scheda del fronte o in pausa.",
+  "<b>Visibilità dei nemici:</b> misurata a 40, 70, 100 e 130 metri sui quattro fronti. Sulla Somme è pari a prima; a Verdun un nemico entro 70 metri stacca di più dallo sfondo, oltre i 100 resta quasi invisibile come prima."
+ ],
+ "scartato": [
+  "<b>Illuminazione globale SDFGI:</b> anneriva le trincee e il sotto dei sacchi, probabilmente perché non segue il suolo deformato. Avrebbe nascosto i nemici.",
+  "<b>Sfocatura di movimento:</b> il passaggio finale non conosce la profondità, quindi avrebbe sfocato anche l'arma in mano.",
+  "<b>Rendering sopra la risoluzione dello schermo in Cinema:</b> 19 fotogrammi al secondo e meno nitido in movimento della soluzione scelta.",
+  "<b>Sangue molto riflettente:</b> rispecchiando il cielo diventava grigio e sembrava meno."
+ ],
+ "manca": [
+  "<b>Corpi e volti scansionati.</b> Qui i soldati condividono pochi modelli e la stoffa non si muove davvero: servirebbero scansioni, più corpi e simulazione dei tessuti.",
+  "<b>Animazioni riprese dal vero.</b> Passaggi fra corsa, tuffo e mira sono ancora rigidi: servirebbe motion capture.",
+  "<b>Luce rimbalzata.</b> Nelle trincee è approssimata: servirebbe una soluzione che segua un terreno che si deforma.",
+  "<b>Oggetti fotografati in 3D.</b> Assi, sacchi e lamiere sono pochi modelli ripetuti: servirebbero decine di varianti."
+ ],
+ "ritorno": [
+  "Copia completa, già verificata: <code>_backup/WWI_grafica_prima_2026-12-24_1942.zip</code>. Si estrae in una cartella nuova e si avvia da lì.",
+  "Oppure, nella cartella del progetto: <code>git checkout e4e45b6 -- godot</code>, poi si riapre il gioco. Per tornare a oggi: <code>git checkout main -- godot</code>."
+ ]
+}

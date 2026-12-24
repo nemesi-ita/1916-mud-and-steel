@@ -25,13 +25,13 @@ void vertex(){
 		vec2 bend=(wd*sw+vec2(.02*sin(TIME*1.9+o.x*6.0),.02*cos(TIME*1.5+o.y*6.0)))*t*t*k;v.xz+=bend;v.y-=dot(bend,bend)*1.4+sw*.10*t*t*k;
 		VERTEX=(VIEW_MATRIX*vec4(v+vec3(w.x,h0-.015,w.y),1.0)).xyz;
 		// luce morbida: quasi la normale del suolo, appena inclinata come il filo
-		if(dot(VERTEX,(VIEW_MATRIX*vec4(n,0.0)).xyz)>0.0)n=-n;NORMAL=normalize((VIEW_MATRIX*vec4(normalize(vec3(0,1,0)+n*.42),0.0)).xyz);
+		if(dot(VERTEX,(VIEW_MATRIX*vec4(n,0.0)).xyz)>0.0)n=-n;NORMAL=normalize((VIEW_MATRIX*vec4(normalize(vec3(0,1,0)+n*(inner>0.0?.06:.42)),0.0)).xyz);
 		float vr=fract(o.w*7.7+UV2.x),dry=clamp(vr*vr*.75+smoothstep(.50,.72,n2(w*.055+9.0)*.7+med*.3)*.55+sp.r*2.0,0.0,1.0);
-		vec3 rt=vec3(.040,.043,.016);
+		vec3 rt=inner>0.0?vec3(.085,.095,.032):vec3(.040,.043,.016);
 		if(poppy)col=UV.y>.5?mix(vec3(.03,.003,.005),vec3(.24,.007,.004)*(.7+.6*vr),smoothstep(.1,.55,t)):vec3(.10,.13,.04);
 		else if(UV.y>1.5)col=mix(vec3(.13,.115,.05),vec3(.33,.265,.145)*(.8+.4*vr),t);
 		else col=mix(rt,mix(vec3(.105,.140,.036),vec3(.30,.245,.115),dry),pow(t,.75))*(.72+.5*vr);
-		col*=mix(1.0,.45,clamp(sp.r*1.6,0.0,1.0))*mix(vec3(1.0),vec3(.9,.10,.07),clamp(sp.g*1.6*(1.0-t*.6),0.0,1.0));vt=t;
+		col*=mix(1.0,.45,clamp(sp.r*1.6,0.0,1.0))*(inner>0.0?1.35:1.0)*mix(vec3(1.0),vec3(.9,.10,.07),clamp(sp.g*1.6*(1.0-t*.6),0.0,1.0));vt=t;
 	}
 }
-void fragment(){ALBEDO=col;ROUGHNESS=mix(.9,.58,vt);SPECULAR=.22*vt;BACKLIGHT=col*vec3(.95,1.0,.55)*vt;AO=mix(.35,1.0,smoothstep(0.0,.55,vt));AO_LIGHT_AFFECT=.3;}
+void fragment(){ALBEDO=col;ROUGHNESS=mix(.9,.58,vt);SPECULAR=.22*vt;BACKLIGHT=col*vec3(.95,1.0,.55)*vt;AO=mix(inner>0.0?.80:.35,1.0,smoothstep(0.0,.55,vt));AO_LIGHT_AFFECT=.3;}

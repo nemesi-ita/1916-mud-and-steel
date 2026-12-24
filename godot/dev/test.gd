@@ -1440,3 +1440,96 @@ func avvio(v):
 		print("AVVIO %s override %s"%[k,FileAccess.file_exists(p)])
 	m.qn=q
 	m.test=true
+func vista(v):
+	# quanto stacca dallo sfondo un nemico in piedi: differenza di luminosita' con e senza di lui, per pixel di sagoma
+	var g=m.g
+	var cam=g.cam
+	var out=""
+	m.hud.visible=false
+	var x0=float(v[0])
+	var z0=float(v[1])
+	var dirz=float(v[2])
+	g.pl.set_process(false)
+	g.pl.set_physics_process(false)
+	g.pl.vm.visible=false
+	for D in [40.0,70.0,100.0,130.0]:
+		var best=0.0
+		var acc=0.0
+		var n=0
+		for dx in [-12.0,0.0,12.0]:
+			var c=Vector3(x0,g.w.h(x0,z0)+6.0,z0)
+			var p=Vector3(x0+dx,0,z0+dirz*D)
+			p.y=g.w.h(p.x,p.z)
+			cam.position=c
+			cam.look_at(p+Vector3(0,.9,0))
+			cam.fov=20.0
+			var s=g._mk(1,p.x,p.z,0)
+			g.sol.erase(s)
+			s.b.global_position=p
+			await till([.9])
+			var a=get_viewport().get_texture().get_image()
+			if OS.get_environment("VOUT")!="" and dx==0.0 and D in [70.0,100.0]: a.save_jpg("%s/%s_%d.jpg"%[OS.get_environment("VOUT"),v[3],int(D)])
+			s.b.visible=false
+			await till([.9])
+			var b=get_viewport().get_texture().get_image()
+			await till([.3])
+			var b2=get_viewport().get_texture().get_image()
+			var top=cam.unproject_position(p+Vector3(0,1.75,0))
+			var bot=cam.unproject_position(p)
+			var h=bot.y-top.y
+			var sm=0.0
+			var ns=0.0
+			for yy in range(int(top.y-h*.1),int(bot.y)):
+				for xx in range(int(top.x-h*.3),int(top.x+h*.3)):
+					var l=a.get_pixel(xx,yy).get_luminance()
+					var q=b.get_pixel(xx,yy).get_luminance()
+					sm+=absf(l-q)
+					ns+=absf(b2.get_pixel(xx,yy).get_luminance()-q)
+			acc+=(sm-ns)/(h*h*.22)
+			n+=1
+			s.b.queue_free()
+		out+=" %dm %.3f"%[int(D),acc/n]
+	print("VISTA "+v[3]+out)
+func vistab(v):
+	# quale effetto toglie contrasto a un nemico a 70 metri
+	var g=m.g
+	var cam=g.cam
+	var e:Environment=g.env.env
+	m.hud.visible=false
+	g.pl.set_process(false)
+	g.pl.set_physics_process(false)
+	g.pl.vm.visible=false
+	var p=Vector3(0,0,-40)
+	p.y=g.w.h(p.x,p.z)
+	cam.position=Vector3(0,g.w.h(0,30)+6.0,30)
+	cam.look_at(p+Vector3(0,.9,0))
+	cam.fov=20.0
+	var s=g._mk(1,p.x,p.z,0)
+	g.sol.erase(s)
+	s.b.global_position=p
+	g.set_process(false)
+	var dn=e.fog_density
+	var ex=e.tonemap_exposure
+	var su=g.env.sun.light_energy
+	for T in [["niente",func(_o):pass],["nebbia",func(o):e.fog_density=dn if o else 0.0],["volumetrica",func(o):e.volumetric_fog_enabled=o],["bagliore",func(o):e.glow_enabled=o],["aerea",func(o):e.fog_aerial_perspective=.22 if o else 0.0],["scatter",func(o):e.fog_sun_scatter=.05*1.0 if o else 0.0],["espos_-20%",func(o):e.tonemap_exposure=ex*(1.0 if o else .8)],["foschia",func(o):g.mist.visible=o],["sole_-25%",func(o):g.env.sun.light_energy=su*(1.0 if o else .75)]]:
+		T[1].call(false)
+		s.b.visible=true
+		await till([.8])
+		var a=get_viewport().get_texture().get_image()
+		s.b.visible=false
+		await till([.8])
+		var b=get_viewport().get_texture().get_image()
+		var top=cam.unproject_position(p+Vector3(0,1.75,0))
+		var bot=cam.unproject_position(p)
+		var h=bot.y-top.y
+		var sm=0.0
+		var gr=0.0
+		var n=0
+		for yy in range(int(top.y),int(bot.y)):
+			for xx in range(int(top.x-h*.25),int(top.x+h*.25)):
+				var q=b.get_pixel(xx,yy).get_luminance()
+				sm+=absf(a.get_pixel(xx,yy).get_luminance()-q)
+				gr+=q
+				n+=1
+		print("SENZA %s contrasto %.3f sfondo %.2f"%[T[0],sm/(h*h*.22),gr/n])
+		T[1].call(true)

@@ -73,3 +73,4 @@ Ridimensionati, alleggeriti e in parte ricolorati.
 - Carri armati: fuori epoca in tutte le battaglie del gioco, come segnala il menu, da cui si possono togliere. Primo impiego: Mark I il 15 settembre 1916, Schneider CA1 il 16 aprile 1917, A7V il 21 marzo 1918. Nessuno dei tre risulta aver combattuto con un lanciafiamme, quindi non lo montano.
 - Il 3,7 cm TAK 1918 e' fuori epoca. Gli inglesi non ricevono un anticarro proprio: usano il 18 libbre a tiro diretto.
 - Resistenza dei carri, numero di colpi per far saltare un deposito, due comandanti per fazione e tempi di risposta dell'artiglieria: scelte di gioco.
+- Sequenze di fumo, fuoco, terra e vampate (`tex/fx_*.png`): simulate per questo gioco con `tools/godot/fumi.mjs`, nessuna risorsa esterna. Erba, tronchi spezzati, alberi lontani, graticcio e zolle: geometria generata dal codice.
