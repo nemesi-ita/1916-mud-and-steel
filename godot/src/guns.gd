@@ -307,7 +307,7 @@ func blast_muzzle(o:Vector3,d:Vector3,k:float,own:bool)->void:
 	var fx:=g.fx
 	fx.add("flash",o+d*.2,d*3,.25*k,.75*k,.06,Color(1.4,1.1,.7))
 	for i in 9:
-		fx.add("flame",o+d*rnd(.1,.7)*k,d*rnd(5,16)+FX.rv(2.2),.12*k,rnd(.35,.8)*k,rnd(.06,.14),Color(1.6,1.15,.7),.9)
+		fx.add("vampa",o+d*rnd(.1,.8)*k,d*rnd(5,16)+FX.rv(2.2),.22*k,rnd(.5,1.1)*k,rnd(.08,.17),Color(1.5,1.15,.75),.95)
 	for i in 10:
 		fx.add("smoke",o+d*rnd(0,.8),d*rnd(2,9)*k+FX.rv(1.6),.2,rnd(1.0,2.2)*k,rnd(1.2,3.4),Color(.66,.64,.60),.42)
 	# polvere sollevata dalla vampa

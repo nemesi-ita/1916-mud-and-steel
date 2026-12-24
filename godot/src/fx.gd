@@ -26,7 +26,7 @@ func _sys(n:String,sh:String,tex:String,amount:int,pr:Dictionary,mt:Dictionary)-
 	p.local_coords=false
 	p.visibility_aabb=AABB(Vector3(-300,-100,-300),Vector3(600,300,600))
 	p.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if n in ["smoke","flame"]:
+	if n in ["smoke","flame","terra"]:
 		p.draw_order=GPUParticles3D.DRAW_ORDER_VIEW_DEPTH
 	var m:=ShaderMaterial.new()
 	m.shader=load("res://shaders/part.gdshader")
@@ -37,7 +37,14 @@ func _sys(n:String,sh:String,tex:String,amount:int,pr:Dictionary,mt:Dictionary)-
 	q.size=Vector2(2,2)
 	var s:=ShaderMaterial.new()
 	s.shader=load("res://shaders/%s.gdshader"%sh)
-	s.set_shader_parameter("tex",load("res://tex/%s.png"%tex))
+	if tex.contains("+"):
+		# due sequenze simulate, scelte a caso da ogni particella
+		var L:=tex.split("+")
+		for i in 2:
+			s.set_shader_parameter("a%d"%(i+1),load("res://tex/fx_%s_a.png"%L[i]))
+			s.set_shader_parameter("b%d"%(i+1),load("res://tex/fx_%s_b.png"%L[i]))
+	else:
+		s.set_shader_parameter("tex",load("res://tex/%s.png"%tex))
 	for k in mt:
 		s.set_shader_parameter(k,mt[k])
 	q.material=s
@@ -53,8 +60,10 @@ func setup(game:Game)->void:
 	dirt.a=1
 	dust=c.lerp(Color(.62,.60,.52),gr.chalk*.75)*.9
 	dust.a=1
-	_sys("smoke","p_smoke","smoke",1500,{"grav":-.12,"drag":1.15,"grow":.45},{"soft":.9})
-	_sys("flame","p_flame","flame",1100,{"grav":-2.6,"drag":1.5,"grow":.6},{"emis":4.2,"soft":.25})
+	_sys("terra","p_terra","terra1+terra2",70,{"grav":0.0,"drag":0.0,"grow":1.0},{"soft":1.2})
+	_sys("smoke","p_smoke","fumo1+fumo2",1500,{"grav":-.12,"drag":1.15,"grow":.45},{"soft":.9})
+	_sys("flame","p_flame","fuoco1+fuoco2",1100,{"grav":-2.6,"drag":1.5,"grow":.6},{"emis":4.2,"soft":.25})
+	_sys("vampa","p_flame","vampa+fuoco2",160,{"grav":-1.0,"drag":3.0,"grow":.5},{"emis":7.0,"soft":.12})
 	_sys("drop","p_drop","drop",4200,{"grav":9.8,"drag":.12,"grow":1.0,"stretch":true},{"stretch":true,"fr":1.0})
 	_sys("clod","p_clod","clod",1300,{"grav":9.8,"drag":.10,"grow":1.0},{"fr":2.0})
 	_sys("spark","p_spark","glow",500,{"grav":5.0,"drag":.9,"grow":1.0,"stretch":true},{"emis":14.0,"stretch":true,"fr":1.0})
@@ -174,6 +183,8 @@ func pool(p:Vector3,mx:float)->void:
 	pools.append([d,0.0,mx,d.position])
 func update(dt:float)->void:
 	_cases(dt)
+	if not frag.is_empty():
+		_frags(dt)
 	for q in pools:
 		q[1]+=dt/26.0
 		var s:float=lerpf(.25,q[2],1.0-pow(1.0-minf(1,q[1]),2.2))
@@ -253,7 +264,9 @@ func impact(p:Vector3,n:Vector3,k:=1.0)->void:
 	for i in int(7*k):
 		add("clod",p,n*rnd(1.2,4.8)*k+rv(1.3),rnd(.008,.03),.01,rnd(.5,1.1),dirt)
 	for i in 3:
-		add("smoke",p,n*rnd(.6,2.4)*k+rv(.35),.06,rnd(.3,.75)*k,rnd(.5,1.3),dust,.55)
+		add("smoke",p,n*rnd(.6,2.4)*k+rv(.35),.06,rnd(.3,.75)*k,rnd(.5,1.3),dust,.50)
+	if n.y>.35:
+		add("terra",p,Vector3.ZERO,rnd(.55,.95)*k,rnd(.8,1.2)*k,rnd(.45,.75),dirt.lerp(dust,.5),.9)
 func muzzle(p:Vector3,d:Vector3,k:=1.0,own:=false)->void:
 	add("flash",p+d*.05*k,d*1.5,.05*k,.10*k,.035,Color(1.5,1.25,.9))
 	add("flash",p+d*.12*k,d*2.5,.06*k,.21*k,.050,Color(1,.66,.32))
@@ -261,42 +274,107 @@ func muzzle(p:Vector3,d:Vector3,k:=1.0,own:=false)->void:
 		add("flash",p+d*.26*k,d*4.0,.04*k,.13*k,.042,Color(1,.5,.2))
 	if own or near(p,30):
 		for i in 2:
-			add("flame",p+d*rnd(.04,.2)*k,d*rnd(3,9)+rv(1.2),.02,.09*k,.05,Color(1.4,1.0,.6),.8)
+			add("vampa",p+d*rnd(.06,.24)*k,d*rnd(3,9)+rv(.8),.05*k,rnd(.14,.24)*k,rnd(.05,.09),Color(1.4,1.05,.7),.95)
 	for i in 3:
 		add("spark",p,d*rnd(5,16)+rv(1.6),.004,.003,rnd(.05,.16),Color(1,.6,.25))
 	for i in 2 if not own else 4:
 		add("smoke",p+d*.1,d*rnd(.8,3.2)+rv(.25),.04,rnd(.25,.6)*k,rnd(.5,1.4),Color(.62,.60,.57),.24)
 	if own or near(p,45):
 		light(p+d*.3,2.6*k,7,.07)
+# suolo sotto un punto: gesso, fango, neve oppure acqua
+func soil(p:Vector3)->String:
+	for q in w.pools:
+		if absf(p.x-q[0])<q[2] and absf(p.z-q[1])<q[2]:
+			return "acqua"
+	var g2:Dictionary=w.sc.ground
+	return "neve" if g2.snow>.3 else ("gesso" if g2.chalk>.5 else "fango")
+var frag:Array=[] # schegge roventi che lasciano una scia
+# strati: lampo, palla di fuoco, terra scagliata, zolle, anello di polvere, fumo che sale e si disfa
 func explode(p:Vector3,k:float,wet:float,small:=false)->void:
-	var c:=dirt
+	var q:=sqrt(k)
 	var far:=not near(p,120)
-	var m:float=(.45 if far else 1.0)*(.45 if small else 1.0)
-	light(p+Vector3(0,1.2,0),(26.0 if not small else 11.0)*k,26*sqrt(k),.20)
-	for i in int(11*m*k)+3:
-		add("flame",p+rv(.3)+Vector3(0,.3,0),Vector3(rnd(-1,1),rnd(.4,1.6),rnd(-1,1))*rnd(2,7)*k,.25*k,rnd(.8,1.7)*k,rnd(.10,.26),Color(1.6,1.2,.8))
-	add("flash",p+Vector3(0,.5*k,0),Vector3.ZERO,.7*k,2.3*k,.07,Color(1,.8,.5))
-	for i in int(26*m):
-		add("spark",p+Vector3(0,.2,0),Vector3(rnd(-1,1),rnd(.2,1.5),rnd(-1,1))*rnd(6,22)*sqrt(k),rnd(.006,.014),.004,rnd(.25,.9),Color(1,.55,.2))
-	# colonna di terra, poi il fungo scuro che resta
-	for i in int(170*m*minf(k,1.5)):
+	var m:float=(.55 if far else 1.0)*(.45 if small else 1.0)
+	var su:=soil(p)
+	var c:=dirt
+	var pl:=dirt.lerp(dust,.45)
+	var fm:=Color(.115,.105,.095)
+	match su:
+		"gesso":
+			pl=Color(.29,.26,.205)
+			fm=Color(.125,.115,.10)
+		"neve":
+			pl=Color(.46,.47,.50) if small else Color(.24,.225,.21)
+			fm=Color(.17,.165,.165)
+		"acqua":
+			pl=Color(.42,.42,.40)
+			c=Color(.20,.17,.13)
+	if k>1.3:
+		fm*=.55 # i pesanti fanno fumo nero
+	light(p+Vector3(0,1.2,0),(34.0 if not small else 13.0)*k,30*q,.24)
+	# lampo
+	add("flash",p+Vector3(0,.5*k,0),Vector3.ZERO,.9*k,3.0*k,.075,Color(1,.86,.62))
+	add("flash",p+Vector3(0,.8*k,0),Vector3.ZERO,1.6*k,4.6*k,.05,Color(1,.6,.3),.5)
+	# fuoco: breve, denso, gia' sporco di fumo
+	for i in int((5 if not small else 3)*maxf(.6,m)+k*2.0):
+		add("flame",p+rv(.35*k)+Vector3(0,.45*k,0),Vector3(rnd(-1,1),rnd(.5,1.7),rnd(-1,1))*rnd(2,6)*q,.55*k,rnd(1.3,2.5)*k,rnd(.32,.62),Color(1.5,1.2,.95))
+	for i in int(34*m):
+		add("spark",p+Vector3(0,.2,0),Vector3(rnd(-1,1),rnd(.2,1.5),rnd(-1,1))*rnd(6,25)*q,rnd(.006,.016),.004,rnd(.25,1.0),Color(1,.55,.2))
+	# terra: due o tre getti in piedi sul cratere
+	if su!="acqua":
+		var hh:=(7.6 if not small else 2.6)*(.55+.55*k)
+		add("terra",p,Vector3.ZERO,hh*1.15,hh*1.25,rnd(1.7,2.1)*sqrt(maxf(.5,k)),pl*rnd(.75,.95))
+		add("terra",p+Vector3(rnd(-.4,.4),0,rnd(-.4,.4)),Vector3.ZERO,hh*.8,hh*.9,rnd(1.4,1.8)*sqrt(maxf(.5,k)),c*rnd(.8,1.1))
+		if not small and not far:
+			add("terra",p,Vector3.ZERO,hh*rnd(1.5,1.9),hh*1.8,rnd(2.0,2.5)*sqrt(maxf(.6,k)),pl.lerp(c,.6)*.8,.85)
+	else:
+		var hh:=7.5*(.5+.6*k)*(1.0 if not small else .4)
+		for i in 3:
+			add("terra",p+Vector3(rnd(-.5,.5),0,rnd(-.5,.5)),Vector3.ZERO,hh*rnd(.8,1.3),hh*1.2,rnd(1.3,1.9),pl*rnd(.8,1.15),.9)
+	for i in int((130 if su!="acqua" else 40)*m*minf(k,1.5)):
 		var a:=randf()*6.28
 		var r:=rnd(0,1)*rnd(0,1)
-		var v:=Vector3(cos(a)*r*9,rnd(5,21)*(1.1-r*.6),sin(a)*r*9)*sqrt(k)
-		add("clod",p+Vector3(cos(a)*r,.1,sin(a)*r),v,rnd(.02,.15)*(1 if randf()<.8 else 2.1),.02,rnd(1.3,3.6),c*rnd(.6,1.25))
-	for i in int(34*m*k)+3:
+		var v:=Vector3(cos(a)*r*10,rnd(5,22)*(1.1-r*.6),sin(a)*r*10)*q
+		add("clod",p+Vector3(cos(a)*r,.1,sin(a)*r),v,rnd(.02,.13)*(1 if randf()<.8 else 2.3),.02,rnd(1.3,3.6),c*rnd(.6,1.25))
+	# corpo di fumo che rotola verso l'alto
+	for i in int(9*m*q)+2:
 		var a:=randf()*6.28
 		var r:=randf()
-		add("smoke",p+Vector3(cos(a)*r*.8,.3,sin(a)*r*.8)*k,Vector3(cos(a)*r*4.2,rnd(3,17),sin(a)*r*4.2)*sqrt(k),.6*k,rnd(2.0,4.4)*k,rnd(1.8,4.2),dirt.lerp(dust,randf()*.7)*rnd(.6,1.1),.95)
+		add("smoke",p+Vector3(cos(a)*r*.7,.5,sin(a)*r*.7)*k,Vector3(cos(a)*r*4.6,rnd(3,15),sin(a)*r*4.6)*q,.8*k,rnd(2.6,4.6)*k,rnd(1.8,4.2),(pl*.75).lerp(fm,randf()*.8)*rnd(.75,1.1),1.75)
 	if not small:
-		for i in int(11*m*k)+2:
-			add("smoke",p+rv(.5)+Vector3(0,rnd(.4,1.6),0),Vector3(rnd(-.8,.8)+.5,rnd(1.2,4.2),rnd(-.8,.8)),.8*k,rnd(3,6)*k,rnd(5,12),Color(.12,.11,.10)*rnd(.7,1.4),.55)
-	for i in int(16*m):
-		var a:=i*.39+randf()*.3
-		add("smoke",p+Vector3(cos(a),.12,sin(a))*.6*k,Vector3(cos(a),rnd(.02,.14),sin(a))*rnd(5,10)*k,.4,rnd(1.4,2.6)*k,rnd(1.0,2.4),dust,.42)
-	if wet>.4:
-		for i in int(28*m):
-			add("drop",p,Vector3(rnd(-4,4),rnd(4,13),rnd(-4,4)),rnd(.012,.035),.01,rnd(.8,1.8),Color(.20,.17,.13))
+		for i in int(8*m*q)+2:
+			add("smoke",p+rv(.5)+Vector3(0,rnd(.6,2.2),0),Vector3(rnd(-.8,.8)+.6,rnd(1.4,4.4),rnd(-.8,.8)),1.1*k,rnd(3.2,6)*k,rnd(5,11),fm*rnd(.7,1.35),1.05)
+	# anello di polvere raso terra, meno se il suolo e' zuppo
+	for i in int(15*m*(1.0-.45*wet)):
+		var a:=i*.42+randf()*.3
+		add("smoke",p+Vector3(cos(a),.10,sin(a))*.6*k,Vector3(cos(a),rnd(.01,.10),sin(a))*rnd(7,13)*k,.5,rnd(1.5,2.8)*k,rnd(1.0,2.3),dust,.70)
+	if wet>.4 or su=="acqua":
+		for i in int((34 if su!="acqua" else 110)*m):
+			add("drop",p,Vector3(rnd(-4,4),rnd(4,13),rnd(-4,4))*(1.0 if su!="acqua" else 1.25),rnd(.012,.035),.01,rnd(.8,1.8),Color(.20,.17,.13) if su!="acqua" else Color(.45,.44,.40))
+	if su=="neve":
+		for i in int(60*m):
+			add("smoke",p+rv(.8),Vector3(rnd(-6,6),rnd(2,10),rnd(-6,6))*q,.02,rnd(.03,.07),rnd(1.2,2.8),Color(.85,.87,.92),1.0)
+	# schegge roventi con la scia
+	if not small and near(p,95):
+		for i in int(3+3*k):
+			var a:=randf()*6.28
+			frag.append([p+Vector3(0,.4,0),Vector3(cos(a)*rnd(4,13),rnd(7,17),sin(a)*rnd(4,13))*q,rnd(.55,1.15),0.0,.13*q])
+func _frags(dt:float)->void:
+	var i:=frag.size()
+	while i>0:
+		i-=1
+		var f:Array=frag[i]
+		f[2]-=dt
+		f[3]-=dt
+		f[1].y-=9.8*dt
+		f[0]+=f[1]*dt
+		if f[3]<0:
+			f[3]=.022
+			add("smoke",f[0],f[1]*.08+rv(.15),f[4]*.7,rnd(.28,.55)*(.6+f[4]*3),rnd(.7,1.5),Color(.17,.155,.14),.55*clampf(f[2]*3,.2,1))
+			if f[2]>.35:
+				add("vampa",f[0],f[1]*.3,f[4]*.8,f[4]*1.5,.10,Color(1.2,.9,.6))
+		if f[2]<=0 or f[0].y<w.h(f[0].x,f[0].z):
+			frag[i]=frag[-1]
+			frag.pop_back()
 # crollo: polvere densa che rotola bassa, zolle che scendono
 func cave(p:Vector3,r:float)->void:
 	for i in int(20*r):

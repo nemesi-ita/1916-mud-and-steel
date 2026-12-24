@@ -1287,3 +1287,53 @@ func sw(v):
 		var a=await gpu(50)
 		q[1].call(true)
 		print("COSTO %s %s %.2f ms"%[v[0],q[0],b0-a])
+func fire2(v):
+	# lanciafiamme del giocatore e pozze di fuoco
+	var p=m.g.pl
+	m.god=true
+	p.key["fire"]=true
+	await till([1.4])
+	await shot(v[0]+"a")
+	p.key["fire"]=false
+	await till([1.6])
+	await shot(v[0]+"b")
+func stress(v):
+	# dieci esplosioni vicine: quanto pesa sulla scheda
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var r=get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(r,true)
+	var c=m.g.cam.global_position-m.g.cam.global_basis.z*14
+	var mx=0.0
+	var su=0.0
+	var n=0
+	for i in 10:
+		m.g.boom(c.x+randf_range(-6,6),c.z+randf_range(-6,6),.75)
+		for k in 14:
+			await get_tree().process_frame
+			var q=RenderingServer.viewport_get_measured_render_time_gpu(r)
+			mx=maxf(mx,q)
+			su+=q
+			n+=1
+	await shot(v[0])
+	print("BOMBARDAMENTO gpu media %.1f massima %.1f ms"%[su/n,mx])
+func onlyme(v):
+	var g=m.g
+	m.god=true
+	m.frozen=true
+	g.zero=1e9
+	g.art.bat=[]
+	g.farT=1e9
+	for s in g.sol.duplicate():
+		g.sol.erase(s)
+		s.b.queue_free()
+	for c in g.gn.cans: c.hp=0
+	for k in g.tanks: k.dead=true
+func flash(v):
+	m.g.pl.clickq=true
+	await get_tree().physics_frame
+	await get_tree().process_frame
+	await shot(v[0]+"0")
+	await get_tree().process_frame
+	await shot(v[0]+"1")
+	await till([.25])
+	await shot(v[0]+"2")

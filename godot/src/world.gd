@@ -94,6 +94,7 @@ func wire_at(x:float,z:float):
 			return w
 	return null
 # visibilita' sopra il terreno: passo adattivo in base alla quota libera
+var pools:Array=[] # [x, z, raggio] delle pozze
 var hulls:Array=[] # carri: fermano la vista e i colpi
 func los(a:Vector3,b:Vector3,skip=null)->bool:
 	var d:=b-a;var L:=d.length();if L<.6: return true
@@ -278,6 +279,9 @@ func _multi(mesh:Mesh,mat:Material,buf:PackedFloat32Array,n:int,o:Dictionary)->M
 		var P:=PackedVector3Array();var bb:=AABB(Vector3(buf[3],buf[7],buf[11]),Vector3.ZERO)
 		for k in n: var p:=Vector3(buf[k*12+3],buf[k*12+7],buf[k*12+11]);P.append(p);bb=bb.expand(p)
 		dyn.append({"mm":mm,"p":P,"bb":bb,"k":o.k,"kind":o.kind,"settle":o.settle,"wr":mesh.get_aabb().size.x*.5 if mat is ShaderMaterial and (mat as ShaderMaterial).shader.resource_path.ends_with("water.gdshader") else 0.0})
+		if dyn[-1].wr>0:
+			for k in n:
+				pools.append([buf[k*12+3],buf[k*12+11],dyn[-1].wr*Vector3(buf[k*12],buf[k*12+4],buf[k*12+8]).length()])
 	return mm
 static func model_mesh(n:String)->Array: # [mesh, trasformata]
 	var s:Node=load("res://models/%s.glb"%n).instantiate();var out:=[]

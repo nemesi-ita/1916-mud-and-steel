@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cdampy7aginbb"
-path.s3tc="res://.godot/imported/fx_fumo2_a.png-38447dc50ba007504afbf76a4dfa9d0a.s3tc.ctex"
+path.bptc="res://.godot/imported/fx_fumo2_a.png-38447dc50ba007504afbf76a4dfa9d0a.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,12 +12,12 @@ metadata={
 [deps]
 
 source_file="res://tex/fx_fumo2_a.png"
-dest_files=["res://.godot/imported/fx_fumo2_a.png-38447dc50ba007504afbf76a4dfa9d0a.s3tc.ctex"]
+dest_files=["res://.godot/imported/fx_fumo2_a.png-38447dc50ba007504afbf76a4dfa9d0a.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/high_quality_mode=0
 compress/lossy_quality=0.7
 compress/uastc_level=0

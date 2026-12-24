@@ -4,17 +4,17 @@
 import {Worker,isMainThread,workerData,parentPort} from 'worker_threads';import {createRequire} from 'module';
 const ALL={
  // s seme, r raggio, exp espansione dei gas, imp spinta radiale, up verticale, buo galleggiamento, cool raffreddamento, dis dissoluzione, jets getti, zm ingrandimento
- fumo1:{s:3,r:.15,exp:3.0,imp:.8,up:.25,buo:.32,cool:.22,dis:.05,vort:.55,T:.55,cy:.38,den:1.0,k:17,steps:3,zm:1.62,lump:5},
- fumo2:{s:11,r:.13,exp:3.4,imp:.7,up:.35,buo:.42,cool:.20,dis:.06,vort:.65,T:.6,cy:.33,den:1.0,k:16,steps:3,zm:1.62,lump:8},
- fuoco1:{s:5,r:.12,exp:6.5,imp:1.6,up:.6,buo:.95,cool:.42,dis:.16,vort:.85,T:1.7,cy:.21,den:1.0,k:18,steps:3,zm:1.22,lump:6},
- fuoco2:{s:21,r:.10,exp:6.0,imp:1.2,up:1.3,buo:1.25,cool:.48,dis:.18,vort:.95,T:1.7,cy:.15,den:1.0,k:18,steps:3,zm:1.30,lump:8},
+ fumo1:{s:3,r:.16,exp:3.0,imp:.8,up:.25,buo:.32,cool:.22,dis:.05,vort:.95,T:.55,cy:.38,den:1.0,k:17,steps:3,zm:1.62,lump:9},
+ fumo2:{s:11,r:.13,exp:3.4,imp:.7,up:.35,buo:.42,cool:.20,dis:.06,vort:1.05,T:.6,cy:.33,den:1.0,k:16,steps:3,zm:1.62,lump:13},
+ fuoco1:{s:5,r:.12,exp:6.5,imp:1.6,up:.6,buo:.95,cool:.42,dis:.16,vort:1.2,T:1.7,cy:.21,den:1.0,k:18,steps:3,zm:1.22,lump:6},
+ fuoco2:{s:21,r:.10,exp:6.0,imp:1.2,up:1.3,buo:1.25,cool:.48,dis:.18,vort:1.3,T:1.7,cy:.15,den:1.0,k:18,steps:3,zm:1.30,lump:8},
  terra1:{s:9,bal:28,e0:.62,k:9,zm:1},
  terra2:{s:31,bal:17,e0:.34,k:9,zm:1},
  vampa:{s:13,r:.07,exp:9,imp:3.0,up:0,buo:.2,cool:1.3,dis:.9,vort:.9,T:1.8,cy:.5,den:.7,k:15,steps:3,zm:1.15,lump:9}};
 if(isMainThread){const {default:sharp}=await import('sharp');const want=process.argv.slice(2).length?process.argv.slice(2):Object.keys(ALL);
  await Promise.all(want.map(n=>new Promise((ok,no)=>{const w=new Worker(new URL(import.meta.url),{workerData:{n,p:ALL[n]}});w.on('message',async m=>{for(const k of ['a','b'])await sharp(Buffer.from(m[k]),{raw:{width:m.W,height:m.W,channels:4}}).png({compressionLevel:9}).toFile(`godot/tex/fx_${n}_${k}.png`);console.log(n,(m.ms/1000|0)+' s');ok()});w.on('error',no)})));
 }else{
-const {p}=workerData,t0=Date.now(),NX=72,NY=88,NZ=72,N=NX*NY*NZ,SX=1,SY=NX,SZ=NX*NY,TILE=256,G=8,FR=G*G;
+const {p}=workerData,t0=Date.now(),NX=92,NY=110,NZ=92,N=NX*NY*NZ,SX=1,SY=NX,SZ=NX*NY,TILE=256,G=8,FR=G*G;
 let sd=p.s*7919+1;const R=()=>{sd=(sd*16807)%2147483647;return sd/2147483647},F=()=>new Float32Array(N);
 let u=F(),v=F(),w=F(),d=F(),T=F(),cx=F(),cy=F(),cz=F(),tmp=F(),pr=F(),dv=F();const wx=F(),wy=F(),wz=F(),wm=F();
 const id=(x,y,z)=>x+y*SY+z*SZ;const h3=(x,y,z)=>{let n=Math.imul(x,374761393)^Math.imul(y,668265263)^Math.imul(z,1440662683);n=Math.imul(n^n>>>13,1274126177);return((n^n>>>16)>>>0)/4294967296};
@@ -59,7 +59,7 @@ const render=()=>{const K=p.k/NX*1.15;cum(L[0],SX,NY,NZ,SY,SZ,NX,-1);cum(L[1],SX
  for(let py=0;py<TILE;py++)for(let px=0;px<TILE;px++){const X=((px+.5)/TILE-.5)/p.zm*NX+NX/2,Y=(1-(py+.5)/TILE)*NX/p.zm+NX*(p.cy>.3?(p.cy-.5/p.zm):(p.cy-.17/p.zm));if(Y>=NY-1.01||Y<0)continue;const o=((by+py)*W+bx+px)*4;let tr=1,h=0,ht=0,g=[0,0,0,0,0,0];const a=Math.min(NX-1.01,Math.max(0,X-.5)),b=Math.max(0,Y-.5),ia=a|0,ib=b|0,f=a-ia,e=b-ib;
   for(let k=NZ-2;k>0&&tr>.01;k--){const j=ia+ib*SY+k*SZ,m=(q)=>(q[j]*(1-f)+q[j+1]*f)*(1-e)+(q[j+SY]*(1-f)+q[j+SY+1]*f)*e;let D=m(d);if(D<.004)continue;
    // dettaglio fine trascinato dal moto
-   const nn=p.str?fbm(m(cx)*46+p.s,m(cy)*9,m(cz)*46):fbm(m(cx)*26+p.s,m(cy)*26,m(cz)*26);const er=.30+.55*FRM/FR;D=Math.max(0,D*1.35-(nn*.9)*er*Math.min(1,D*2.2+.25))*vis;if(D<=0)continue;const al=1-Math.exp(-D*p.k/NZ*2.6);const s=tr*al;for(let q=0;q<6;q++)g[q]+=s*m(L[q])*(.80+.40*nn);const t=m(T)*(1.25-nn*.6);ht+=s*t;tr*=1-al;h+=s}
+   const nn=p.str?fbm(m(cx)*46+p.s,m(cy)*9,m(cz)*46):fbm(m(cx)*19+p.s,m(cy)*19,m(cz)*19);const er=.62+.55*FRM/FR;D=Math.max(0,D*1.7-(nn*1.25)*er*Math.min(1,D*1.8+.22))*vis;if(D<=0)continue;const al=1-Math.exp(-D*p.k/NZ*2.6);const s=tr*al;for(let q=0;q<6;q++)g[q]+=s*m(L[q])*Math.max(.12,1.95-2.1*nn);const t=m(T)*(1.25-nn*.6);ht+=s*t;tr*=1-al;h+=s}
   if(h<=.002)continue;const ed=Math.min(1,Math.min(px,TILE-1-px,py,TILE-1-py)/9);const al=h*ed;for(let q=0;q<3;q++){A[o+q]=Math.min(255,g[q]/h*255);B[o+q]=Math.min(255,g[q+3]/h*255)}A[o+3]=al*255;B[o+3]=Math.min(255,ht/h/1.6*255)}
 };
 if(p.bal)balistica();else for(FRM=0;FRM<FR;FRM++){render();const dt=(FRM<10?.055:.085)*1.0/p.steps*(p.jets?.8:1);for(let s=0;s<p.steps;s++)step(dt)}
