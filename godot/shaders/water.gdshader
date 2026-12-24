@@ -1,7 +1,7 @@
 shader_type spatial;
 // Acqua di fondo trincea e buche: torbida, poco profonda, con il fondo che traspare.
 // Il sangue che vi finisce dentro si stempera in nubi rosse, piu' dense dove la macchia e' fresca.
-uniform vec3 col=vec3(.045,.035,.022);uniform float rain=0.0;
+uniform vec3 col=vec3(.045,.035,.022);uniform float rain=0.0;uniform int det=0;
 uniform sampler2D splat : filter_linear, repeat_disable;
 uniform sampler2D hmap : filter_linear, repeat_disable;
 uniform vec3 sky=vec3(.52,.55,.58);
@@ -27,11 +27,23 @@ void fragment(){
 	vec3 bc=mix(vec3(.115,.014,.011),vec3(.038,.007,.006),clamp(dep*.6,0.0,1.0));
 	// vicino alla riva traspare il fondo e il bordo e' irregolare
 	vec3 base=mix(col*vec3(1.35,1.18,1.0),col*.62,smoothstep(.0,1.1,dep))*(.7+.6*f2(p*1.5));
-	if(dw<.012*f2(p*7.0))discard;
+	// riva: da alta in su l'ultimo velo si scioglie nel fango invece di finire con un taglio
+	if(det>0){float lim=.004+.034*f2(p*7.0);if(dw<lim*fract(52.9829189*fract(dot(FRAGCOORD.xy+fract(TIME*60.0)*5.588,vec2(.06711056,.00583715)))))discard;}
+	else if(dw<.012*f2(p*7.0))discard;
 	base=mix(base,bc,clamp(bl*(.55+.45*fr),0.0,.92));
 	// riflesso del cielo: cresce quando si guarda di sbieco
 	float fres=pow(1.0-clamp(dot(normalize(-VERTEX),normalize((VIEW_MATRIX*vec4(n,0.0)).xyz)),0.0,1.0),4.0);
 	vec3 o=mix(base*1.25,sky*(.45+.3*a),clamp(.22*fres,0.0,.22)*(1.0-.5*clamp(bl,0.0,1.0)));
+	float ro=mix(.09,.25,clamp(bl,0.0,1.0)),sc=.22;
+	if(det>0){
+		// limo in sospensione, patina e bolle ferme lungo il bordo; il riflesso e' quello vero del cielo
+		float silt=f2(p*.9+vec2(t*.05,-t*.04)+f2(p*2.0)),sh=smoothstep(.10,.0,dw);
+		o=mix(col*vec3(.95,.84,.70),col*.26,smoothstep(0.0,.9,dep*.8+silt*.5))*(.75+.5*silt);
+		o=mix(o,col*1.25,sh*.6);o=mix(o,bc,clamp(bl*(.55+.45*fr),0.0,.92));
+		float sc1=smoothstep(.60,.72,f2(p*2.6+vec2(t*.03))+sh*.16);o=mix(o,col*1.9,sc1*.22);
+		float bz=h2(floor(p*34.0)),bd=length(fract(p*34.0)-.5);float bub=step(.90,bz)*smoothstep(.36,.26,bd)*smoothstep(.09,.02,dw)*sc1;o=mix(o,vec3(.16,.14,.11),bub*.6);
+		ro=mix(mix(.035,.30,sc1*.7),.22,clamp(bl*.7,0.0,1.0));sc=.55;
+	}
 	NORMAL=normalize((VIEW_MATRIX*vec4(normalize(n),0.0)).xyz);
-	ALBEDO=o;ROUGHNESS=mix(.09,.25,clamp(bl,0.0,1.0));SPECULAR=.22;
+	ALBEDO=o;ROUGHNESS=ro;SPECULAR=sc;
 }

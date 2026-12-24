@@ -57,7 +57,7 @@ func load_world(id:String,q:Dictionary)->void:
 	for k in J.line: var o:Dictionary=J.line[k];ln[int(k)]=_slice(o.l).to_float32_array();tr[int(k)]=_slice(o.t).to_float32_array();fl[int(k)]=_slice(o.f).to_float32_array()
 	rooms=J.rooms;roofs=J.roofs;wires=J.wires;ladders=J.ladders;dug=J.dug;trees=J.trees;for l in J.lamps: lamps.append(Vector3(l[0],l[1],l[2]))
 	for k in J.mgx: mgx[int(k)]=J.mgx[k]
-	_bars();_splat();_terrain();_props();_revet();_clods();_wire();_dress();_far();if Q.grass>0 and sc.ground.grass>0: _grass()
+	_bars();_splat();_terrain();_props();_wlev();_revet();_clods();_wire();_dress();_far();if Q.grass>0 and sc.ground.grass>0: _grass()
 	body=StaticBody3D.new();body.collision_layer=1;body.collision_mask=0;add_child(body);bodyb=PackedByteArray()
 func _samp(a:PackedFloat32Array,x:float)->float: var u:=clampf((x+100.0)*5.0,0,999.99);var i:=int(u);return a[i]+(a[i+1]-a[i])*(u-i)
 func line(x:float,k:int)->float: return _samp(ln[k],x)
@@ -238,13 +238,29 @@ func _terrain()->void:
 	img=Image.create_from_data(GX,GZ,false,Image.FORMAT_RF,H.to_byte_array());hmap=ImageTexture.create_from_image(img);var g:Dictionary=sc.ground
 	tmat=ShaderMaterial.new();tmat.shader=load("res://shaders/terrain.gdshader");var base:="burned_ground_01" if g.snow>.3 else "brown_mud_03";var top:="snow_02" if g.snow>.3 else "sparse_grass"
 	for e in [["hmap",hmap],["splat",vp.get_texture()],["ta",_t(base+"_d")],["na",_t(base+"_n")],["ma",_t(base+"_m")],["tb",_t(top+"_d")],["nb",_t(top+"_n")],["mb",_t(top+"_m")],["tc",_t("brown_mud_rocks_01_d")],["nc",_t("brown_mud_rocks_01_n")],["mc3",_t("brown_mud_rocks_01_m")],["tw",_t("excavated_soil_wall_d")],["nw",_t("excavated_soil_wall_n")],["mw",_t("excavated_soil_wall_m")],["chalk",g.chalk],["grass",g.grass],["snow",g.snow],["wet",g.wet],["rain",1.0 if sc.get("weather","")=="drizzle" else 0.0]]: tmat.set_shader_parameter(e[0],e[1])
-	var lod:=[];for n in [80,40,20,10]: lod.append(_plane(n))
+	tmat.set_shader_parameter("det",1 if Q.i>1 else 0)
+	# da alta in su il suolo sotto i piedi ha una maglia di dodici centimetri
+	var fine:bool=Q.i>1
+	var lod:=[];for n in ([160,80,40,20,10] if fine else [80,40,20,10]): lod.append(_plane(n))
 	var R:=[0.0,24.0*Q.lod,60.0*Q.lod,120.0*Q.lod,0.0]
+	if fine: R.insert(1,17.0)
 	for a in 10: for b in 20:
 		var x0:=a*20-100;var z0:=b*20-200;var lo:=1e9;var hi:=-1e9
 		for i in range(0,81,4): for j in range(0,81,4): var y:=H[((z0+200)*4+j)*GX+(x0+100)*4+i];lo=minf(lo,y);hi=maxf(hi,y)
-		for l in 4:
-			var m:=MeshInstance3D.new();m.mesh=lod[l];m.material_override=tmat;m.position=Vector3(x0+10,0,z0+10);m.custom_aabb=AABB(Vector3(-10,lo-3.5,-10),Vector3(20,hi-lo+5.5,20));m.visibility_range_begin=R[l];m.visibility_range_end=R[l+1];m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED if l<2 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(m)
+		for l in lod.size():
+			var m:=MeshInstance3D.new();m.mesh=lod[l];m.material_override=tmat;m.position=Vector3(x0+10,0,z0+10);m.custom_aabb=AABB(Vector3(-10,lo-3.5,-10),Vector3(20,hi-lo+5.5,20));m.visibility_range_begin=R[l];m.visibility_range_end=R[l+1];m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED if l<(3 if fine else 2) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(m)
+# quota dell'acqua attorno a ogni pozza, per bagnare la sponda
+func _wlev()->void:
+	var I:=Image.create(401,801,false,Image.FORMAT_RGF)
+	I.fill(Color(-99,0,0))
+	for q in pools:
+		var r:float=q[2]*1.45+.6
+		for j in range(maxi(0,floori((q[1]+200-r)*2)),mini(800,ceili((q[1]+200+r)*2))+1):
+			for i in range(maxi(0,floori((q[0]+100-r)*2)),mini(400,ceili((q[0]+100+r)*2))+1):
+				var d:=Vector2(i*.5-100-q[0],j*.5-200-q[1]).length()/r
+				var o:=I.get_pixel(i,j)
+				if d<1.0: I.set_pixel(i,j,Color(maxf(o.r,q[3]),maxf(o.g,smoothstep(.85,.6,d)),0))
+	tmat.set_shader_parameter("wlev",ImageTexture.create_from_image(I))
 func _t(n:String)->Texture2D: return load("res://tex/%s.webp"%n)
 func _plane(n:int)->ArrayMesh:
 	var P:=PackedVector3Array();var I:=PackedInt32Array();var s:=20.0/n
@@ -262,7 +278,7 @@ func _geo(i:int)->ArrayMesh:
 	if g.u!=null: var st:=SurfaceTool.new();st.create_from(m,0);st.generate_tangents();m=st.commit()
 	return m
 func _mat(d:Dictionary,kind:String)->Material:
-	if d.r<.1: var w:=ShaderMaterial.new();w.shader=load("res://shaders/water.gdshader");w.set_shader_parameter("splat",vp.get_texture());w.set_shader_parameter("hmap",hmap);w.set_shader_parameter("sky",Vector3(Color(sc.look.fog).r,Color(sc.look.fog).g,Color(sc.look.fog).b)*1.1);w.set_shader_parameter("rain",1.0 if sc.get("weather","")=="drizzle" else 0.0);return w
+	if d.r<.1: var w:=ShaderMaterial.new();w.shader=load("res://shaders/water.gdshader");w.set_shader_parameter("splat",vp.get_texture());w.set_shader_parameter("hmap",hmap);w.set_shader_parameter("det",1 if Q.i>1 else 0);w.set_shader_parameter("sky",Vector3(Color(sc.look.fog).r,Color(sc.look.fog).g,Color(sc.look.fog).b)*1.1);w.set_shader_parameter("rain",1.0 if sc.get("weather","")=="drizzle" else 0.0);return w
 	var m:=ShaderMaterial.new();m.shader=load("res://shaders/prop.gdshader");var n:String=d.map;m.set_shader_parameter("hmap",hmap);m.set_shader_parameter("kind",{"wattle":1,"bag":2,"plank":3,"iron":4}.get(kind,0))
 	if kind=="wattle": n="bark_brown_02"
 	m.set_shader_parameter("tint",Vector3(d.c[0],d.c[1],d.c[2]));m.set_shader_parameter("flat_tex",n=="");m.set_shader_parameter("metal",d.m);m.set_shader_parameter("wet",clampf(sc.ground.wet,0,.8));m.set_shader_parameter("snow",sc.ground.snow*1.6 if kind!="duck" else 0.0);var mc:=Color(sc.ground.mud).srgb_to_linear();m.set_shader_parameter("mud",Vector3(mc.r,mc.g,mc.b)*.55);m.set_shader_parameter("dirt",.55 if kind=="duck" else .34);m.set_shader_parameter("rep",Vector2.ONE*d.rep)
@@ -281,7 +297,7 @@ func _multi(mesh:Mesh,mat:Material,buf:PackedFloat32Array,n:int,o:Dictionary)->M
 		dyn.append({"mm":mm,"p":P,"bb":bb,"k":o.k,"kind":o.kind,"settle":o.settle,"wr":mesh.get_aabb().size.x*.5 if mat is ShaderMaterial and (mat as ShaderMaterial).shader.resource_path.ends_with("water.gdshader") else 0.0})
 		if dyn[-1].wr>0:
 			for k in n:
-				pools.append([buf[k*12+3],buf[k*12+11],dyn[-1].wr*Vector3(buf[k*12],buf[k*12+4],buf[k*12+8]).length()])
+				pools.append([buf[k*12+3],buf[k*12+11],dyn[-1].wr*Vector3(buf[k*12],buf[k*12+4],buf[k*12+8]).length(),buf[k*12+7]])
 	return mm
 static func model_mesh(n:String)->Array: # [mesh, trasformata]
 	var s:Node=load("res://models/%s.glb"%n).instantiate();var out:=[]
@@ -336,7 +352,10 @@ func _far()->void:
 		var x:=i*16.0-1280;var z:=j*16.0-1280;var ins:=absf(x)<96 and absf(z)<196;P.append(Vector3(x,F[j*161+i]-(9.0 if ins else 1.1),z));U.append(Vector2(x,z)*.09);var a:=F[j*161+maxi(0,i-1)]-F[j*161+mini(160,i+1)];var b:=F[maxi(0,j-1)*161+i]-F[mini(160,j+1)*161+i];N.append(Vector3(a,32,b).normalized())
 	for j in 160: for i in 160: var a:=j*161+i;I.append_array([a,a+1,a+161,a+1,a+162,a+161])
 	var a:=[];a.resize(Mesh.ARRAY_MAX);a[Mesh.ARRAY_VERTEX]=P;a[Mesh.ARRAY_NORMAL]=N;a[Mesh.ARRAY_TEX_UV]=U;a[Mesh.ARRAY_INDEX]=I;var m:=ArrayMesh.new();m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,a);var i:=MeshInstance3D.new();i.mesh=m;var g:Dictionary=sc.ground
-	var s:=StandardMaterial3D.new();s.albedo_texture=_t("sparse_grass_d" if g.chalk>.5 else "brown_mud_03_d");s.albedo_color=Color("#8f9092") if g.snow>.3 else (Color("#a5a472") if g.chalk>.5 else Color("#6d5f4d"));s.roughness=1;i.material_override=s;i.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(i)
+	var s:=ShaderMaterial.new();s.shader=load("res://shaders/far.gdshader")
+	var base:="burned_ground_01" if g.snow>.3 else "brown_mud_03"
+	for e in [["ta",_t(base+"_d")],["ma",_t(base+"_m")],["tb",_t("snow_02_d" if g.snow>.3 else "sparse_grass_d")],["chalk",g.chalk],["grass",g.grass],["snow",g.snow],["wet",g.wet],["shell",.25 if g.chalk>.5 else 1.0]]: s.set_shader_parameter(e[0],e[1])
+	i.material_override=s;i.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;add_child(i)
 func _grass()->void:
 	for e in [[int(Q.grass),46.0,false,1.0],[int(Q.grass*.8),120.0,false,1.8]]+([[int(Q.grass/9),46.0,true,1.0]] if sc.ground.poppy else []):
 		var V:=PackedVector3Array();var U:=PackedVector2Array();var I:=PackedInt32Array()
