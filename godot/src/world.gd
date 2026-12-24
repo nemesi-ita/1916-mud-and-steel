@@ -431,13 +431,21 @@ func _snag(src:ArrayMesh)->ArrayMesh:
 		lo/=6.0
 		if tip.y<lo.y-.4: continue
 		var d:=(tip-lo).normalized()
-		var l:=lo.distance_to(tip)
+		# i rami salgono e si accorciano verso la cima
+		d=(d*.8+Vector3(rnd(-.3,.3),rnd(.25,1.1),rnd(-.3,.3))).normalized()
+		var l:=lo.distance_to(tip)*lerpf(1.0,.45,clampf(lo.y/h,0,1))
 		var P:Array=limb.call(lo,d,l,rnd(.030,.052),5)
 		for c in 3:
 			spike.call(P[5][0]-P[5][1]*.03,(P[5][1]+rv3(.2)).normalized(),rnd(.08,.24),rnd(.006,.012),1.0)
 		for c in int(rnd(1,4)):
 			var q:Array=P[randi_range(1,4)]
 			limb.call(q[0],(q[1]+rv3(1.1)).normalized(),l*rnd(.18,.5),q[2]*.5,3)
+	# monconi corti lungo il fusto
+	for b in int(rnd(4,10)):
+		var e:Array=ax.call(h*rnd(.25,.95))
+		var a:=randf()*TAU
+		var w:=Vector3(cos(a),0,sin(a))
+		limb.call(e[0]+w*e[1]*.7,(w+Vector3(0,rnd(-.2,.9),0)).normalized(),rnd(.12,.45),rnd(.012,.028),2)
 	var st:=SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in V.size():
@@ -447,6 +455,45 @@ func _snag(src:ArrayMesh)->ArrayMesh:
 	for i in I: st.add_index(i)
 	st.generate_normals()
 	st.generate_tangents()
+	return st.commit()
+# albero lontano: fusto che si piega e si assottiglia, rami che salgono e si biforcano, cima spezzata
+func _fartree(src:ArrayMesh)->ArrayMesh:
+	var bb:=src.get_aabb()
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c:=[0]
+	var limb:=func(b:Vector3,d:Vector3,l:float,r0:float,r1:float,n:int,sides:int,bend:float)->Array:
+		var o:int=c[0]
+		var p:=b
+		var L:=[]
+		for j in n+1:
+			var t:=float(j)/n
+			var x:=d.cross(Vector3(.21,.35,.9)).normalized()
+			var z:=d.cross(x).normalized()
+			for i in sides+1:
+				var u:=i*TAU/sides
+				st.set_normal(x*cos(u)+z*sin(u))
+				st.set_uv(Vector2(float(i)/sides,t*l*.5))
+				st.add_vertex(p+(x*cos(u)+z*sin(u))*lerpf(r0,r1,t))
+			L.append([p,d])
+			d=(d+rv3(bend)).normalized()
+			p+=d*l/n
+		for j in n: for i in sides:
+			var k:=o+j*(sides+1)+i
+			for q in [k,k+sides+1,k+1,k+1,k+sides+1,k+sides+2]: st.add_index(q)
+		c[0]=o+(n+1)*(sides+1)
+		return L
+	var h:=bb.end.y*rnd(.78,1.0)
+	var r:float=maxf(.10,h*.017)
+	var T:Array=limb.call(Vector3(0,bb.position.y,0),Vector3(rnd(-.06,.06),1,rnd(-.06,.06)).normalized(),h-bb.position.y,r*1.25,r*.35,6,5,.07)
+	for b in 9:
+		var q:Array=T[randi_range(2,5)]
+		var a:=randf()*TAU
+		var l:=h*rnd(.10,.30)
+		var B:Array=limb.call(q[0]+q[1]*rnd(0,h*.12),Vector3(cos(a),rnd(.45,1.5),sin(a)).normalized(),l,r*rnd(.28,.45),r*.08,3,3,.22)
+		for e in 2:
+			var w:Array=B[randi_range(1,2)]
+			limb.call(w[0],(w[1]+rv3(.7)+Vector3(0,.3,0)).normalized(),l*rnd(.3,.6),r*.16,r*.05,2,3,.2)
 	return st.commit()
 # graticcio: diciannove rami tondi intrecciati a tre paletti, punte tagliate e mozziconi
 func _wattle()->ArrayMesh:
@@ -495,14 +542,14 @@ func _wattle()->ArrayMesh:
 		var l:=-rnd(.545,.625)
 		var r2:=rnd(.545,.625)
 		var y:=-.67+i*.074+(((i*7)%3)-1)*.007
-		for k in 13:
-			var x:=lerpf(l,r2,k/12.0)
+		for k in 9:
+			var x:=lerpf(l,r2,k/8.0)
 			P.append(Vector3(x,y+rnd(-.006,.006),.030*sin(x*8.27+(i%2)*PI)))
 		var a:=.031+.0045*((i*5)%3)
 		var fl:=i%2==0
-		rod.call(P,a*(1.14 if fl else .80),a*(.80 if fl else 1.14),float(i),7)
+		rod.call(P,a*(1.14 if fl else .80),a*(.80 if fl else 1.14),float(i),6)
 		if randf()<.35:
-			var q:=P[randi_range(2,10)]
+			var q:=P[randi_range(1,7)]
 			var d:=Vector3(rnd(-.5,.5),rnd(-.2,.6),.9 if randf()<.8 else -.9).normalized()
 			rod.call(PackedVector3Array([q,q+d*.05,q+d*rnd(.07,.11)]),.012,.008,float(i),5)
 	for k in 3:
@@ -514,12 +561,17 @@ static func rv3(k:float)->Vector3: return Vector3(randf()-.5,randf()-.5,randf()-
 func _props()->void:
 	var bag:Mesh=model_mesh("sandbag")[0][0];var mk:={}
 	for i in J.inst:
-		var kind:String=i.kind;var key:="%d/%s/%s"%[i.g,i.mat.map,kind];if not mk.has(key):
+		var kind:String=i.kind;var key:="%d/%s/%s"%[i.g,i.mat.map,kind]
+		# alberi oltre il campo: sei forme diverse invece di una
+		var far_t:bool=kind=="" and i.mat.map=="" and not i.dyn and int(J.geo[i.g].p[1])==32*12 and Q.i>1
+		if far_t: key+=str(randi()%6)
+		if not mk.has(key):
 			var me:Mesh=_geo(i.g);var ma:=_mat(i.mat,kind)
 			if kind=="bag": me=_plump(bag);var bm:StandardMaterial3D=bag.surface_get_material(0);ma.set_shader_parameter("flat_tex",false);ma.set_shader_parameter("td",bm.albedo_texture);ma.set_shader_parameter("tn",bm.normal_texture);ma.set_shader_parameter("tm",_t("hessian_230_m"));ma.set_shader_parameter("rep",Vector2.ONE);ma.set_shader_parameter("slide",0.0);ma.set_shader_parameter("tint",Vector3(1.15,1.05,.84) if sc.ground.chalk>.5 else Vector3(.92,.84,.66))
 			if kind=="" and i.mat.map=="bark_brown_02" and Q.i>1 and _slice(J.geo[i.g].p).size()>=70*12:
 				me=_snag(me)
 				ma.set_shader_parameter("kind",5)
+			if kind=="" and Q.i>1 and far_t: me=_fartree(me)
 			if kind=="wattle" and Q.i>1:
 				if meshes.has("wattle"): me=meshes["wattle"]
 				else: me=_wattle()
@@ -656,7 +708,7 @@ func _poppy()->ArrayMesh:
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,a)
 	return m
 var carpets:Array[Carpet]=[]
-func _carpet(g:ShaderMaterial,ms:Array,count:int,S:float,n:int,lodd:float)->void:
+func _carpet(g:ShaderMaterial,ms:Array,count:int,S:float,n:int,lodd:Array)->void:
 	g.set_shader_parameter("S",S)
 	gmat.append(g)
 	var c:=Carpet.new()
@@ -670,10 +722,10 @@ func _gmat(sh:String,ps:Array)->ShaderMaterial:
 	return g
 func _grass()->void:
 	var hi:bool=Q.i>1
-	_carpet(_gmat("grass",[]),[_tuft(22 if hi else 12,4 if hi else 3,.0056 if hi else .0065,1.0,3),_tuft(13 if hi else 11,2,.0080,1.0,2)],int(Q.grass*(1.4 if hi else 1.0)),46.0,8,11.0)
+	_carpet(_gmat("grass",[]),[_tuft(22 if hi else 12,4 if hi else 3,.0056 if hi else .0065,1.0,3),_tuft(12 if hi else 11,2,.0084,1.0,2),_tuft(9,1,.0125,1.0,0)],int(Q.grass*(1.3 if hi else 1.0)),46.0,8,[7.5,14.0])
 	# strato largo: comincia dove quello fitto si dirada
-	_carpet(_gmat("grass",[["inner",9.0]]),[_tuft(8,2,.019,1.8,1)],int(Q.grass*.8),120.0,14,0.0)
-	if sc.ground.poppy: _carpet(_gmat("grass",[["poppy",true]]),[_poppy()],int(Q.grass/9),46.0,6,0.0)
+	_carpet(_gmat("grass",[["inner",9.0]]),[_tuft(8,2,.019,1.8,1),_tuft(6,1,.029,1.8,0)],int(Q.grass*.8),120.0,14,[26.0])
+	if sc.ground.poppy: _carpet(_gmat("grass",[["poppy",true]]),[_poppy()],int(Q.grass/9),46.0,6,[])
 # sacco pieno: piu' alto e panciuto del modello, con il fondo piatto
 func _plump(b:Mesh)->ArrayMesh:
 	var a:=b.surface_get_arrays(0)
@@ -765,7 +817,7 @@ func _clods()->void:
 	st.set_smooth_group(-1)
 	for i in a[Mesh.ARRAY_INDEX]: st.add_vertex(P[i])
 	st.generate_normals()
-	_carpet(_gmat("clod",[["td",_t("brown_mud_rocks_01_d")],["tn",_t("brown_mud_rocks_01_n")],["chalk",sc.ground.chalk],["snow",sc.ground.snow],["wet",sc.ground.wet]]),[st.commit()],n,36.0,6,0.0)
+	_carpet(_gmat("clod",[["td",_t("brown_mud_rocks_01_d")],["tn",_t("brown_mud_rocks_01_n")],["chalk",sc.ground.chalk],["snow",sc.ground.snow],["wet",sc.ground.wet]]),[st.commit()],n,36.0,6,[])
 func update(cam:Vector3)->void:
 	if dirty: hmap.update(img);dirty=false
 	for g in gmat: g.set_shader_parameter("cam",Vector2(cam.x,cam.z))

@@ -1542,6 +1542,7 @@ func _process(dt:float)->void:
 	var sw:=(1.2-stam)*.0036+supp*.004+.0010+(.0075 if arm_>0 else 0.0)
 	var lat:=Vector2(vel.x*r.x+vel.y*r.z,0).x
 	cam.rotation=Vector3(clampf(pitch+recoil.y,-1.5,1.5)+sin(t*1.3)*sw+sin(t*47)*.028*sk+(sin(mant*3.1)*-.24 if mant>0 else 0.0)-ld*.35,yaw+PI-recoil.x+cos(t*.9)*sw+sin(t*39)*.022*sk,-lat*.0075+sin(bob)*.007*B-lean*.16+slide*.05+sin(t*31)*.03*sk+sin(t*1.1)*shock*.07)
+	_dof()
 	cam.fov=lerpf(cam.fov,lerpf(78.0 if run or slide>.2 else 72.0,44.0 if W.id=="rifle" else 52.0,ads),minf(1,dt*11))
 	# la canna fuma dopo i colpi
 	hotm=maxf(0,hotm-dt*.45)
@@ -1771,6 +1772,12 @@ var outT:=0.0
 var outP:=Vector3.ZERO
 var outC:=Vector3.ZERO
 var outA:=0.0
+func _dof()->void:
+	var at:=g.cam.attributes as CameraAttributesPractical
+	if at==null: return
+	var on:=ads>.3 and wpn=="gun" and alive and not outside()
+	if at.dof_blur_near_enabled!=on: at.dof_blur_near_enabled=on
+	if on: at.dof_blur_amount=.055*smoothstep(.3,1.0,ads)
 func outside()->bool:
 	return g!=null and g.ui.terza and (not alive or dy!=null) and body!=null and is_instance_valid(body.b)
 # fra camera e corpo c'e' il tetto di un ricovero o della sua scala

@@ -75,12 +75,19 @@ func setup(scn:String,quality:int,q:Dictionary,s:Snd,u,cls:String,arm:String)->v
 	sc=w.sc
 	gsc=sc
 	env=Env.make(self,sc.look,qi,sc.id)
+	Env.cinema(env,Q.get("cin",false))
 	if qi>1:
 		mist=Env.mist(self,sc.look,env.grade,w.hmap)
 	SBody.prep(sc,Q.i>1)
 	fire_=Fire.new()
 	fire_.g=self
 	cam=Camera3D.new()
+	if qi>1:
+		# mirando, solo l'arma vicinissima all'occhio va fuori fuoco
+		var at:=CameraAttributesPractical.new()
+		at.dof_blur_near_distance=.34
+		at.dof_blur_near_transition=.18
+		cam.attributes=at
 	cam.fov=72
 	cam.near=.04
 	cam.far=1700

@@ -92,6 +92,19 @@ static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk")->Dictionary:
 	s.shadow_contact_shadows_allow=hi
 	p.add_child(s)
 	return {"env":e,"sun":s,"d":d,"exp":e.tonemap_exposure,"grade":k,"in":0.0,"out":0.0}
+# cinema: nessun obiettivo di fotogrammi al secondo. Le impostazioni sono globali, quindi si rimettono anche a posto
+static func cinema(E:Dictionary,on:bool)->void:
+	var e:Environment=E.env
+	var gp:=func(k:String)->Variant: return ProjectSettings.get_setting_with_override(k)
+	RenderingServer.directional_shadow_atlas_set_size(8192 if on else int(gp.call("rendering/lights_and_shadows/directional_shadow/size")),true)
+	RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_ULTRA if on else int(gp.call("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality")))
+	RenderingServer.environment_set_ssao_quality(RenderingServer.ENV_SSAO_QUALITY_ULTRA if on else int(gp.call("rendering/environment/ssao/quality")),not on and bool(gp.call("rendering/environment/ssao/half_size")),.5,2,50,300)
+	RenderingServer.environment_set_ssil_quality(RenderingServer.ENV_SSIL_QUALITY_HIGH if on else int(gp.call("rendering/environment/ssil/quality")),not on and bool(gp.call("rendering/environment/ssil/half_size")),.5,4,50,300)
+	RenderingServer.environment_set_volumetric_fog_volume_size(112 if on else int(gp.call("rendering/environment/volumetric_fog/volume_size")),96 if on else int(gp.call("rendering/environment/volumetric_fog/volume_depth")))
+	RenderingServer.sub_surface_scattering_set_quality(RenderingServer.SUB_SURFACE_SCATTERING_QUALITY_HIGH if on else int(gp.call("rendering/environment/subsurface_scattering/subsurface_scattering_quality")))
+	if on:
+		e.ssr_max_steps=96
+		E.sun.directional_shadow_max_distance=130.0
 # foschia che ristagna in buche e trincee: un volume attorno alla camera che legge il rilievo
 static func mist(p:Node3D,L:Dictionary,k:Dictionary,hmap:Texture2D)->FogVolume:
 	var f:=FogVolume.new()

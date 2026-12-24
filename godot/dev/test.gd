@@ -1246,7 +1246,12 @@ func sw(v):
 	var vp=get_viewport()
 	var gr=[]
 	var cl=[]
+	var bags=[]
+	var wat=[]
+	for q in g.w.carpets: gr.append(q)
 	for c in g.w.get_children():
+		if c is MultiMeshInstance3D and c.material_override==g.w.mats_kind.get("bag"): bags.append(c)
+		if c is MultiMeshInstance3D and c.material_override is ShaderMaterial and c.material_override.get_shader_parameter("kind")==6: wat.append(c)
 		if c is MultiMeshInstance3D and c.material_override is ShaderMaterial:
 			var p=c.material_override.shader.resource_path
 			if "grass" in p: gr.append(c)
@@ -1269,6 +1274,10 @@ func sw(v):
 		["ombre_sole",func(on):s.shadow_enabled=on],
 		["erba",func(on):
 			for c in gr: c.visible=on],
+		["sacchi",func(on):
+			for c in bags: c.visible=on],
+		["graticcio",func(on):
+			for c in wat: c.visible=on],
 		["zolle",func(on):
 			for c in cl: c.visible=on],
 		["shader_terreno",func(on):
@@ -1337,3 +1346,87 @@ func flash(v):
 	await shot(v[0]+"1")
 	await till([.25])
 	await shot(v[0]+"2")
+func pan(v):
+	# camera che gira a 40 gradi al secondo: v0 file, v1 antialiasing (taa, fsr, msaa, smaa)
+	var vp=get_viewport()
+	var c=m.g.cam
+	vp.use_taa=v[1] in ["taa","msaa"]
+	vp.msaa_3d=Viewport.MSAA_2X if v[1]=="msaa" else Viewport.MSAA_DISABLED
+	vp.screen_space_aa=Viewport.SCREEN_SPACE_AA_SMAA if v[1]=="smaa" else Viewport.SCREEN_SPACE_AA_DISABLED
+	vp.scaling_3d_mode=Viewport.SCALING_3D_MODE_FSR2 if v[1]=="fsr" else Viewport.SCALING_3D_MODE_BILINEAR
+	vp.scaling_3d_scale=float(v[2]) if v.size()>2 else 1.0
+	for i in 30: await get_tree().process_frame
+	await shot(v[0]+"_f")
+	var y=c.rotation.y
+	for i in 30:
+		c.rotation.y=y-.35+i*.0117
+		await get_tree().process_frame
+	await shot(v[0]+"_m")
+	c.rotation.y=y
+	RenderingServer.viewport_set_measure_render_time(vp.get_viewport_rid(),true)
+	print("AA %s %.2f ms"%[v[1],await gpu(60)])
+func corsa(v):
+	# soldati che attraversano la vista di corsa davanti al fumo di una granata
+	var g=m.g
+	m.god=true
+	var c=g.cam.global_position-g.cam.global_basis.z*7.0
+	var L=[]
+	for i in 4:
+		var s=g._mk(1,c.x-3.5+i*1.6,c.z+randf_range(-1,1),0)
+		s.b.play("sprint")
+		L.append(s.b)
+		g.sol.erase(s)
+	g.boom(c.x+2,c.z-9,.75)
+	for i in 50:
+		for b in L: b.global_position+=g.cam.global_basis.x*.075
+		await get_tree().process_frame
+	await shot(v[0])
+func gi(v):
+	# SDFGI: prima e dopo, con costo, e dopo un cratere nuovo
+	var e:Environment=m.g.env.env
+	var r=get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(r,true)
+	await shot(v[0]+"0")
+	print("GI spenta %.2f ms"%[await gpu(60)])
+	e.sdfgi_enabled=true
+	e.sdfgi_use_occlusion=true
+	e.sdfgi_min_cell_size=.2
+	e.sdfgi_bounce_feedback=.4
+	for i in 160: await get_tree().process_frame
+	await shot(v[0]+"1")
+	print("GI accesa %.2f ms"%[await gpu(60)])
+func albero(v):
+	# primo piano del tronco alto piu' vicino
+	var b=null
+	for c in m.g.w.get_children():
+		if c is MultiMeshInstance3D and c.material_override is ShaderMaterial and c.material_override.get_shader_parameter("kind")==5: 
+			var t=c.multimesh.get_instance_transform(0)
+			var h=c.multimesh.mesh.get_aabb().size.y
+			if b==null or h>b[1]: b=[t.origin,h,c.multimesh.mesh.get_aabb()]
+	print("ALBERO ",b)
+	var cam=m.g.cam
+	m.g.pl.set_process(false)
+	m.g.pl.set_physics_process(false)
+	m.g.pl.vm.visible=false
+	cam.position=b[0]+Vector3(3,b[1]*.55,b[1]*1.3)
+	cam.look_at(b[0]+Vector3(0,b[1]*.5,0))
+	cam.fov=60
+	await till([1.0])
+	await shot(v[0])
+func scatto(v):
+	# fotogramma peggiore prima e durante la prima esplosione
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var a=0.0
+	for i in 60:
+		var t=Time.get_ticks_usec()
+		await get_tree().process_frame
+		a=maxf(a,(Time.get_ticks_usec()-t)/1000.0)
+	for k in 3:
+		var c=m.g.cam.global_position-m.g.cam.global_basis.z*(16+k*3)
+		var b=0.0
+		m.g.boom(c.x,c.z,.75)
+		for i in 60:
+			var t=Time.get_ticks_usec()
+			await get_tree().process_frame
+			b=maxf(b,(Time.get_ticks_usec()-t)/1000.0)
+		print("SCATTO esplosione %d: %.1f ms, a riposo %.1f"%[k+1,b,a])

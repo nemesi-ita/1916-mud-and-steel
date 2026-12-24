@@ -1,7 +1,7 @@
 extends Node
 # Menu, impostazioni, interfaccia e ciclo delle partite
 const SCN:=[["somme_uk","La Somme","Impero britannico","1° luglio 1916, ore 7:30. Bosco di Thiepval, il primo assalto."],["somme_de","La Somme","Impero tedesco","1° luglio, sera. Schwaben Redoubt, il contrattacco."],["verdun_de","Verdun","Impero tedesco","21 febbraio 1916. Bosco di Caures, neve e fanteria d’assalto."],["verdun_fr","Verdun","Repubblica francese","24 ottobre 1916. Douaumont, fango e nebbia."]]
-const QS:={"bassa":{"i":0,"splat":2048,"grass":7000,"att":24,"def":13,"lod":.6,"scale":.67,"part":.45,"dead":.6,"rag":22,"deb":45,"taa":false,"msaa":0},"media":{"i":1,"splat":4096,"grass":18000,"att":34,"def":17,"lod":.8,"scale":.8,"part":.75,"dead":1.0,"rag":34,"deb":80,"taa":true,"msaa":0},"alta":{"i":2,"splat":4096,"grass":36000,"att":44,"def":20,"lod":1.2,"scale":1.0,"part":1.3,"dead":1.0,"rag":52,"deb":150,"taa":true,"msaa":0},"massima":{"i":3,"splat":4096,"grass":46000,"att":52,"def":22,"lod":1.7,"scale":1.0,"part":1.6,"dead":1.6,"rag":80,"deb":210,"taa":true,"msaa":0}}
+const QS:={"bassa":{"i":0,"splat":2048,"grass":7000,"att":24,"def":13,"lod":.6,"scale":.67,"part":.45,"dead":.6,"rag":22,"deb":45,"taa":false,"msaa":0},"media":{"i":1,"splat":4096,"grass":18000,"att":34,"def":17,"lod":.8,"scale":.8,"part":.75,"dead":1.0,"rag":34,"deb":80,"taa":true,"msaa":0},"alta":{"i":2,"splat":4096,"grass":36000,"att":44,"def":20,"lod":1.2,"scale":.87,"part":1.3,"dead":1.0,"rag":52,"deb":150,"taa":true,"msaa":0},"massima":{"i":3,"splat":4096,"grass":46000,"att":52,"def":22,"lod":1.7,"scale":1.0,"fsr":true,"part":1.6,"dead":1.6,"rag":80,"deb":210,"taa":true,"msaa":0},"cinema":{"i":3,"splat":4096,"grass":64000,"att":52,"def":22,"lod":2.2,"scale":1.0,"fsr":true,"part":1.6,"dead":1.6,"rag":80,"deb":210,"taa":true,"msaa":0,"cin":true}}
 var g:Game
 var snd:Snd
 var qn:="alta"
@@ -356,9 +356,11 @@ func start()->void:
 	_drop()
 	var q:Dictionary=QS[qn]
 	var vp:=get_viewport()
-	vp.scaling_3d_mode=Viewport.SCALING_3D_MODE_FSR2 if q.scale<1 and q.taa else (Viewport.SCALING_3D_MODE_FSR if q.scale<1 else Viewport.SCALING_3D_MODE_BILINEAR)
+	vp.scaling_3d_mode=Viewport.SCALING_3D_MODE_FSR2 if q.taa and (q.scale<1 or q.get("fsr",false)) else (Viewport.SCALING_3D_MODE_FSR if q.scale<1 else Viewport.SCALING_3D_MODE_BILINEAR)
 	vp.scaling_3d_scale=q.scale
-	vp.use_taa=q.taa and q.scale>=1
+	vp.use_taa=q.taa and q.scale>=1 and not q.get("fsr",false)
+	# FSR2 e' gia' nitido: meno ripasso finale
+	pm.set_shader_parameter("sharp",.55 if vp.use_taa or not q.taa else .28)
 	vp.screen_space_aa=Viewport.SCREEN_SPACE_AA_FXAA if not q.taa else Viewport.SCREEN_SPACE_AA_DISABLED
 	g=Game.new()
 	g.process_mode=Node.PROCESS_MODE_PAUSABLE

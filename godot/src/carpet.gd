@@ -5,12 +5,11 @@ extends Node3D
 var w:World
 var S:float
 var cell:float
-var lodd:float
-var meshes:Array=[] # [vicino, lontano]
+var lodd:Array # distanze oltre cui si passa alla forma successiva
 var mms:Array=[]
 var tiles:Array=[]
 var last:=Vector2(1e9,1e9)
-func setup(w_:World,mat:ShaderMaterial,ms:Array,count:int,S_:float,n:int,lodd_:float)->void:
+func setup(w_:World,mat:ShaderMaterial,ms:Array,count:int,S_:float,n:int,lodd_:Array)->void:
 	w=w_
 	S=S_
 	cell=S/n
@@ -67,7 +66,8 @@ func update(cam:Vector2)->void:
 				lo=minf(lo,y)
 				hi=maxf(hi,y)
 			i.custom_aabb=AABB(Vector3(-cell*.5-.4,lo-5,-cell*.5-.4),Vector3(cell+.8,hi-lo+8,cell+.8))
-		var l:=0 if d<lodd else 1
+		var l:=0
+		while l<lodd.size() and d>lodd[l]: l+=1
 		if l!=t[4]:
 			t[4]=l
 			i.multimesh=mms[t[3]][mini(l,mms[t[3]].size()-1)]
