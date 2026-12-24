@@ -1,0 +1,13 @@
+// Lettura di MakeHuman (CC0): corpo base, deformazioni, abiti .mhclo, scheletro
+import fs from 'fs';import path from 'path';
+export const M='assets/mh/';
+export function obj(f){const v=[],t=[],faces=[];let g='';for(const l of fs.readFileSync(f,'utf8').split('\n')){const a=l.trim().split(/\s+/);if(a[0]==='v')v.push([+a[1],+a[2],+a[3]]);else if(a[0]==='vt')t.push([+a[1],+a[2]]);else if(a[0]==='g')g=a[1];else if(a[0]==='f')faces.push({g,v:a.slice(1).map(s=>{const p=s.split('/');return[p[0]-1,p[1]?p[1]-1:0]})})}return{v,t,faces}}
+export function target(n){const o=[];for(const l of fs.readFileSync(M+'targets/'+n.replaceAll('/','__')+'.target','utf8').split('\n')){if(!l||l[0]==='#')continue;const a=l.trim().split(/\s+/);if(a.length===4)o.push([+a[0],+a[1],+a[2],+a[3]])}return o}
+export const apply=(v,n,w=1)=>{for(const[i,x,y,z]of target(n)){v[i][0]+=x*w;v[i][1]+=y*w;v[i][2]+=z*w}return v};
+export function mhclo(f){const L=fs.readFileSync(f,'utf8').split('\n'),r={vs:[],sc:{},del:new Set(),dir:path.dirname(f)};let m='';for(const l of L){const a=l.trim().split(/\s+/);if(!a[0]||a[0]==='#')continue;if(/^verts$/.test(a[0])){m='v';continue}if(a[0]==='delete_verts'){m='d';continue}if(/^[a-z]/i.test(a[0])){if(a[0]==='obj_file')r.obj=path.join(r.dir,a.slice(1).join(' '));const s=/^([xyz])_scale/.exec(a[0]);if(s)r.sc[s[1]]=[+a[1],+a[2],+a[3]];if(a[0]!=='-')m=/weights|vertexboneweights/.test(a[0])?'':m==='v'||m==='d'?'':m;continue}
+    if(m==='v'){if(a.length===1)r.vs.push([+a[0],0,1,1,0,0,0,0,0]);else r.vs.push(a.map(Number))}else if(m==='d'){for(let i=0;i<a.length;i++){if(a[i+1]==='-'){for(let k=+a[i];k<=+a[i+2];k++)r.del.add(k);i+=2}else r.del.add(+a[i])}}}
+  r.mesh=obj(r.obj);return r}
+export function fit(c,B){const s=['x','y','z'].map((k,i)=>{const q=c.sc[k];return q?Math.abs(B[q[0]][i]-B[q[1]][i])/q[2]:1});return c.vs.map(a=>a[2]===1&&a[1]===0&&a[3]===1&&a[6]===0&&a[7]===0&&a[8]===0?[...B[a[0]]]:[0,1,2].map(k=>B[a[0]][k]*a[3]+B[a[1]][k]*a[4]+B[a[2]][k]*a[5]+a[6+k]*s[k]))}
+export function human({age='young',lean=.3,muscle=.2,mods=[]}={}){const b=obj(M+'base.obj');apply(b.v,'macrodetails/caucasian-male-'+age);if(lean)apply(b.v,`macrodetails/universal-male-${age}-averagemuscle-minweight`,lean);if(muscle)apply(b.v,`macrodetails/universal-male-${age}-maxmuscle-averageweight`,muscle);for(const[n,w]of mods)apply(b.v,n,w);return b}
+export function skeleton(){const s=JSON.parse(fs.readFileSync(M+'default.mhskel')),w=JSON.parse(fs.readFileSync(M+'default_weights.mhw'));return{bones:s.bones,joints:s.joints,weights:w.weights}}
+export const joint=(sk,B,j)=>{const a=sk.joints[j];return[0,1,2].map(k=>a.reduce((q,i)=>q+B[i][k],0)/a.length)};

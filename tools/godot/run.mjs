@@ -1,0 +1,4 @@
+// impacchetta ed esegue uno strumento che riusa i sorgenti del gioco web
+import {build} from 'esbuild';import {spawnSync} from 'child_process';import fs from 'fs';const[,,f,...a]=process.argv;fs.mkdirSync('build/tmp',{recursive:true});const o='build/tmp/'+f.split('/').pop().replace('.mjs','')+'.mjs';
+const patch={name:'p',setup(b){b.onLoad({filter:/[\\/]src[\\/]world\.js$/},async a=>{let s=fs.readFileSync(a.path,'utf8');if(f.endsWith('world.mjs'))for(const[x,y]of(await import('./world.patch.mjs')).default){if(!s.includes(x))throw Error('manca nel generatore: '+x.slice(0,80));s=s.replace(x,()=>y)}return{contents:s,loader:'js'}})}};
+await build({plugins:[patch],entryPoints:[f],bundle:true,platform:'node',format:'esm',outfile:o,logLevel:'error',external:['meshoptimizer','sharp','@gltf-transform/*','esbuild']});process.exit(spawnSync(process.execPath,[o,...a],{stdio:'inherit'}).status)

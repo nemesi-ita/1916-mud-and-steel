@@ -1,0 +1,5 @@
+import {parts} from './make_soldiers.mjs';import {tex,render,sheet} from './raster.mjs';
+const O=process.env.OUT,S='assets/mh/parts/';const sk=await tex(S+'skins/middleage_caucasian_male/middleage_lightskinned_male_diffuse.png',2048),cl=await tex(S+'clothes/male_casualsuit01/male_casualsuit01_diffuse.png'),bo=await tex(S+'clothes/toigo_ankle_boots_male/BootsAnkleM.png');
+const T=(k,rev)=>parts[k].filter(p=>(p.reveal||0)===0||rev).filter(p=>![10,12,11].includes(p.kind)).flatMap(p=>{const o=[];for(let i=0;i<p.I.length;i+=3){const q=[p.I[i],p.I[i+1],p.I[i+2]];const t={p:q.map(j=>p.P[j]),n:q.map(j=>p.N[j]),col:p.color};if(p.layer===0){t.t=sk;t.uv=q.map(j=>[p.U[j][0]*.65+.35,p.U[j][1]*.83])}o.push(t)}return o});
+const b=[];for(const k of['uk','deP','deS','fr'])b.push(await render(T(k),{w:560,h:900,s:470,c:[0,.88,0],yaw:.35}),await render(T(k),{w:560,h:900,s:470,c:[0,.88,0],yaw:Math.PI+.5}));await sheet(b,4,560,900,O+'/kit.jpg');
+const c=[];for(const k of['uk','deP','deS','fr'])c.push(await render(T(k),{w:560,h:560,s:1500,c:[0,1.6,0],yaw:.6}));await sheet(c,4,560,560,O+'/face.jpg');

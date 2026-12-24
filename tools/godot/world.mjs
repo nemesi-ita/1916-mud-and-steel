@@ -1,0 +1,65 @@
+// Esegue il generatore del campo (LiDAR IGN + tracciati) e salva tutto cio' che serve a Godot: altezze, maschere, percorsi, oggetti
+import fs from 'fs';import zlib from 'zlib';import * as THREE from 'three';import {World,GX,GZ,W,D,CELL,tc,line,lineKeys} from '../../src/world.js';import {lerp,noise3} from '../../src/sdf.js';import {SCN} from '../../src/scenarios.js';
+globalThis.document={createElement:()=>({getContext:()=>new Proxy({},{get:()=>()=>{},set:()=>true})})};
+const id=process.argv[2];if(!id){const{spawn}=await import('child_process');await Promise.all(Object.keys(SCN).map(k=>new Promise(r=>spawn(process.execPath,[process.argv[1],k],{stdio:'inherit'}).on('close',r))));process.exit()}
+let sd=99;Math.random=()=>{sd|=0;sd=sd+0x6D2B79F5|0;let t=Math.imul(sd^sd>>>15,1|sd);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const raw=zlib.inflateSync(fs.readFileSync(`build/terr_${id}.bin`)),q=new Int16Array(raw.buffer,raw.byteOffset,raw.length/2),nx=W*2+1,nz=D*2+1,h=new Float32Array(nx*nz);{let p=0;for(let i=0;i<h.length;i++){p=((p+q[i]+32768)&65535)-32768;h[i]=p/200}}
+const terr={nx,nz,h,far:Float32Array.from(q.subarray(h.length),v=>v/50)};
+const tex=new Proxy({},{get:(_,n)=>({name:n,clone(){const t=new THREE.Texture();t.name=n;return t},image:{}})});
+const chunks=[];let off=0;const put=a=>{const b=Buffer.from(a.buffer,a.byteOffset,a.byteLength);const r=[off,b.length];chunks.push(b);off+=b.length;while(off%4){chunks.push(Buffer.alloc(1));off++}return r};
+const J={id,GX,GZ,W,D,CELL,geo:[],inst:[],models:[],stains:[]};const gid=new Map();
+const mat=m=>({map:m.map?.name?.replace(/_d$/,'')||'',c:[m.color.r,m.color.g,m.color.b],r:m.roughness??1,m:m.metalness??0,rep:m.map?m.map.repeat.x:1,two:m.side===THREE.DoubleSide});
+const geo=g=>{if(gid.has(g))return gid.get(g);const G=g.index?g:g,P=Float32Array.from(G.attributes.position.array),N=Float32Array.from(G.attributes.normal.array),U=G.attributes.uv?Float32Array.from(G.attributes.uv.array):null;const I=G.index?Uint32Array.from(G.index.array):Uint32Array.from({length:P.length/3},(_,i)=>i);
+  // three e Godot hanno verso delle facce opposto
+  for(let i=0;i<I.length;i+=3){const t=I[i+1];I[i+1]=I[i+2];I[i+2]=t}const o={p:put(P),n:put(N),u:U&&put(U),i:put(I)};J.geo.push(o);gid.set(g,J.geo.length-1);return J.geo.length-1};
+const xf=list=>{const o=new Float32Array(list.length*12),q=new THREE.Object3D();q.rotation.order='YXZ';list.forEach((t,i)=>{q.position.set(t[0],t[1],t[2]);q.rotation.set(t[4]||0,t[3]||0,t[5]||0);const s=t[6]||1;Array.isArray(s)?q.scale.set(...s):q.scale.setScalar(s);q.updateMatrix();const e=q.matrix.elements;for(let r=0;r<3;r++)for(let c=0;c<4;c++)o[i*12+r*4+c]=e[c*4+r]});return o};
+class X extends World{
+  fire(x,z){for(const k of Object.keys(this.mgx))for(const m of this.mgx[k]){const dz=Math.abs(z-tc(m,+k)),dx=Math.abs(x-m);if(dz<56&&dx<2.6+dz*.55)return true}return false}
+  inst(g,m,list,o={}){if(!o.kind&&/bark/.test(m.map?.name||''))list=list.filter(t=>!this.fire(t[0],t[2]));if(!list.length)return;const by={};list.forEach(t=>{(by[Math.floor(t[0]/40)+','+Math.floor(t[2]/40)]??=[]).push(t)});for(const l of Object.values(by))J.inst.push({g:geo(g),mat:mat(m),n:l.length,x:put(xf(l)),kind:o.kind||'',k:o.k||1,settle:o.settle||0,far:o.far||0,cast:o.cast!==false,dyn:o.dyn!==false})}
+  model(n,list){list=list.filter(t=>t[1]>-50&&!(/tree|root/.test(n)&&this.fire(t[0],t[2]))&&!(/crate|ammo|lantern|hatchet/.test(n)&&(this.inTrench(t[0],t[2])===0||this.nic.some(q=>Math.abs(t[0]-q.x)<2)||this.rooms.some(q=>Math.abs(t[0]-q.x)<1.4))));if(!list.length)return;const by={};list.forEach(t=>{(by[Math.floor(t[0]/50)+','+Math.floor(t[2]/50)]??=[]).push(t)});for(const l of Object.values(by))J.models.push({m:n,n:l.length,x:put(xf(l))})}
+  makeSplat(){this.sq=[];return{texture:null}}stain(x,z,R,burn,blood,fresh=0,asp=1,rot=Math.random()*6.3){J.stains.push([x,z,R,rot,burn,blood,fresh,asp].map(v=>+v.toFixed(3)))}
+  terrain(){}grass(){}flushSplat(){}
+  mound(w,d,r){const m=super.mound(w,d,r);J.mounds??=[];const self=this;(this._m??=[]).push(m);return m}
+  signs(H0){J.signs=[];const used={};const N={uk:['ELGIN AVENUE','SANDY ROW','ROSS STREET','KEEP LOW','PAISLEY AVENUE'],de:['LAUFGRABEN 3','ZUR 2. LINIE','VORSICHT! SCHARFSCHÜTZEN','UNTERSTAND','SANITÄTER'],fr:['BOYAU DE L’ARRIÈRE','VERS LA 2e LIGNE','POSTE DE SECOURS','TÊTE BASSE !','ABRI 30 HOMMES']},T=k=>k.startsWith('de')?'de':k;for(const P of this.cts){const a=P[0],b=P[1],own=a[1]>0,l=N[T((own?this.sc.att:this.sc.def).kit)],i=(used[own]=(used[own]??-1)+1),s=own?1:-1,dx=b[0]-a[0],sx=a[0]-Math.sign(dx||1)*.95;J.signs.push({t:l[i%l.length],x:sx,y:H0(sx,a[1]+s)-.32,z:a[1]+s*.93,r:s>0?Math.PI:0})}}
+  backdrop(){J.far=put(Float32Array.from(this.far));const r=this.r,L=[],i2=this.inst;super.backdrop()}
+  // Pianta: linea di fuoco a traverse, linea di sostegno, camminamenti a zig-zag sempre liberi.
+  // Munizioni e bombe in nicchie aperte sul corridoio; brande, cucina e medicazione in ricoveri interrati con scala propria.
+  network(){const r=this.r;this.cts=[];this.roofs=[];this.rooms=[];this.saps=[];this.nic=[];const snap=(p,k)=>[p[0],tc(p[0],k)];
+    for(const p of this.f.ct||[]){const k=p[0][1]>0?1:-1,x=this.flat(p[0][0],k,.9);this.cts.push([[x,tc(x,k)],...p.slice(1).filter(q=>Math.abs(q[1])<190)])}
+    for(const k of[1,-1]){const have=this.cts.filter(p=>Math.sign(p[0][1])===k).map(p=>p[0][0]);for(const x0 of[-82,-56,-8,8,34,70]){if(have.some(h=>Math.abs(h-x0)<19))continue;have.push(x0);const x=this.flat(x0+(r()-.5)*4,k,.9),x2=this.flat(x0+(r()-.5)*10,k*2,.9),a=[x,tc(x,k)],b=[x2,tc(x2,k*2)],P=[a],n=3,z=r()<.5?1:-1;for(let i=1;i<=n;i++){const t=i/(n+1);P.push([lerp(a[0],b[0],t)+(i%2?z:-z)*(2.6+r()*1.6),lerp(a[1],b[1],t)])}P.push(b);this.cts.push(P)}
+      for(const x0 of k<0?[-6,52]:[-44,40]){if(this.f.sap?.length&&k<0&&x0===-6)continue;const x=this.flat(x0,k,.9),s=k>0?-1:1,z=tc(x,k),L=9+r()*3;this.saps.push([[x,z],[x+(r()-.5)*3,z+s*L*.5],[x+(r()-.5)*5,z+s*L]])}}
+    for(const p of this.f.sap||[])this.saps.push(p.map((q,i)=>i?q:snap(q,-1)));
+    if(this.f.third)for(const x0 of[-44,-6,34]){const x=this.flat(x0,-2,.9),x2=this.flat(x0+(r()-.5)*12,-3,.9),a=[x,tc(x,-2)],b=[x2,tc(x2,-3)],P=[a],n=5;for(let i=1;i<=n;i++){const t=i/(n+1);P.push([lerp(a[0],b[0],t)+(i%2?1:-1)*(2.4+r()*1.8),lerp(a[1],b[1],t)])}P.push(b);this.cts.push(P)}
+    for(const p of this.cts)this.ditch(p);for(const p of this.saps){this.ditch(p,1.45);const[x,z]=p.at(-1);this.pit(x,z,1.35,1.35,1.45,5,1)}
+    // distanza dai camminamenti e dagli altri scavi
+    const free=(x,z)=>{let m=99;for(const P of[...this.cts,...this.saps])for(let i=1;i<P.length;i++){const[a,b]=[P[i-1],P[i]],L=Math.hypot(b[0]-a[0],b[1]-a[1])||1,t=Math.max(0,Math.min(1,((x-a[0])*(b[0]-a[0])+(z-a[1])*(b[1]-a[1]))/L/L));m=Math.min(m,Math.hypot(x-a[0]-(b[0]-a[0])*t,z-a[1]-(b[1]-a[1])*t))}for(const q of this.rooms)m=Math.min(m,Math.hypot(q.x-x,q.z-z)-1.2);for(const q of this.nic)m=Math.min(m,Math.hypot(q.x-x,q.z-z)+1.6);return m};
+    const level=(x0,x1,z0,z1,y,id,soft=.12)=>{for(let j=Math.floor((z0-.5+D/2)/CELL);j<=(z1+.5+D/2)/CELL;j++)for(let i=Math.floor((x0-.5+W/2)/CELL);i<=(x1+.5+W/2)/CELL;i++){if(i<0||j<0||i>=GX||j>=GZ)continue;const X=i*CELL-W/2,Z=j*CELL-D/2,d=Math.max(x0-X,X-x1,z0-Z,Z-z1);if(d>soft)continue;const o=j*GX+i,yy=typeof y==='function'?y(X,Z):y;this.H[o]=Math.min(this.H[o],yy);if(!this.mask[o]||id===6)this.mask[o]=id}};
+    const ger=k=>(k>0?this.sc.att:this.sc.def).kit.startsWith('de');
+    const room=(x0,k,t)=>{const s=k>0?1:-1;for(let q=0;q<70;q++){const x=this.flat(x0+(q%2?1:-1)*q*.7,k,1.3),z=tc(x,k),deep=ger(k)?1.35:.55,w=4.6,d=3.3,cz=z+s*(4.9+deep*.7);if(Math.abs(x)>86||Math.abs(cz)>191||free(x,cz)<4.6||free(x,z+s*2.4)<2.6||(this.mgx[k]||[]).some(m=>Math.abs(m-x)<4.5))continue;
+      const L=this.floor[k](x),f0=L-1.62,f=f0-deep,z1=z+s*.8,z2=cz-s*d/2,steps=Math.max(3,Math.round(deep/.2));const st=Z=>{const u=Math.max(0,Math.min(1,(s*(Z-z)-1.3)/(s*(z2-z)-1.5)));return f0-deep*Math.round(u*steps)/steps};
+      level(x-w/2,x+w/2,Math.min(cz-d/2,cz+d/2),Math.max(cz-d/2,cz+d/2),f,6);level(x-.62,x+.62,Math.min(z1,z2+s*.3),Math.max(z1,z2+s*.3),(X,Z)=>st(Z),6);
+      this.rooms.push({x,z:cz,w,d,y:L,s,k,t,f,f0,steps,z0:z+s*1.25,z2});this.roofs.push({x,z:cz,w:w+.5,d:d+.4,y:L},{x,z:(z+s*1.9+z2)/2,w:1.7,d:Math.abs(z2-z-s*1.9)+.2,y:L});return}console.log('ambiente non posato',t,k)};
+    const niche=(x0,k,big)=>{const s=k>0?1:-1;for(let q=0;q<50;q++){const x=this.flat(x0+(q%2?1:-1)*q*.6,k,1.6),z=tc(x,k),cz=z+s*1.62;if(Math.abs(x)>88||free(x,cz)<(big?2.7:2.4)||(this.mgx[k]||[]).some(m=>Math.abs(m-x)<3.6))continue;const f=this.floor[k](x)-1.62,hw=big?1.35:1.0;level(x-hw,x+hw,Math.min(z+s*.7,z+s*2.15),Math.max(z+s*.7,z+s*2.15),f,6,.05);this.nic.push({x,z:cz,s,k,f,hw,big:big?1:0});return}};
+    // depositi di bombe dove i camminamenti sboccano nella linea di sostegno, riserve pronte in prima linea
+    for(const k of[1,-1]){let n=0;for(const P of this.cts){const e=P.at(-1);if(Math.sign(e[1])!==k&&Math.sign(P[0][1])!==k)continue;if(Math.abs(e[1]-tc(e[0],k*2))<2.5&&n<3){niche(e[0]+4.2*(n%2?1:-1),k*2,1);n++}}for(const x0 of[-48,-16,14,46])niche(x0,k,0)}
+    if(this.f.third)for(const x0 of[-32,4,40])niche(x0,-3,x0===4);
+    for(const k of[1,-1]){room(-30,k*2,'brande');room(28,k*2,'brande');room(-64,k*2,'cucina');room(58,k*2,'infermeria');room(-36,k,'infermeria');room(20,k,'brande')}
+    if(this.f.third){room(-20,-3,'brande');room(24,-3,'brande');room(56,-3,'cucina');room(-52,-3,'infermeria')}}
+  // reticolati piu' stretti e regolari: fasce nette fra due file di paletti, con varchi veri
+  wire(){const r=this.r,V=[],stk=[];this.wires=[];J.lanes=[];const pt=(x,z,h)=>[x,this.h(x,z)+h,z],seg=(a,b)=>V.push(...a,...b),cable=(a,b,sag)=>{const n=6;let p=a;for(let i=1;i<=n;i++){const t=i/n,q=[lerp(a[0],b[0],t),lerp(a[1],b[1],t)-sag*4*t*(1-t),lerp(a[2],b[2],t)];seg(p,q);if(i<n){const e=[(r()-.5)*.06,(r()-.5)*.06,(r()-.5)*.06];seg([q[0]-e[0],q[1]-e[1],q[2]-e[2]],[q[0]+e[0],q[1]+e[1],q[2]+e[2]])}p=q}};
+    const B=[[-1,14,3,24,7],[1,-15,2,17,6.5]];if(this.f.third)B.push([-3,13,2,20,8]);for(const[key,off,rows,per,gw]of B){const G=[];for(let x=-92+r()*8;x<95;x+=per*(.75+r()*.5))G.push([x,gw*(.8+r()*.5)]);const inG=x=>G.some(g=>Math.abs(x-g[0])<g[1]/2)||key<0&&noise3(x*.09+key*9,key*4,3)>(this.sc.id==='somme_uk'?.30:.12);const zc=x=>line(x,key)+off,hw=(rows-1)*.55;let prev=null;
+      for(let x=-96;x<=96;x+=2.4){const bad=inG(x),row=[];if(bad){prev=null;continue}for(let k=0;k<rows;k++){const Z=zc(x)+(k-(rows-1)/2)*1.1,h=1.02+r()*.1;stk.push([x,this.h(x,Z)+h*.42,Z,r()*6,(r()-.5)*.12,(r()-.5)*.12]);row.push([x,Z,h])}
+        const c=(a,b,fs)=>{for(const f of fs)cable(pt(a[0],a[1],a[2]*f),pt(b[0],b[1],b[2]*f),.03+r()*.06)};if(prev){for(let k=0;k<rows;k++)c(prev[k],row[k],k===0||k===rows-1?[.96,.55,.2]:[.7]);for(let k=0;k<rows-1;k++)c(prev[k],row[k+1],[.6]);this.wires.push([x-1.2,zc(x-1.2),1.2,hw+.32])}prev=row}
+      if(key===1)for(const g of G)if(Math.abs(g[0])<90)J.lanes.push([g[0],g[1]*.5,zc(g[0])-1.6,tc(g[0],1)-1.6])}
+    this.gaps=[];const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(V,3));this.wireGeo=g;this.inst(new THREE.CylinderGeometry(.022,.028,1.2,6),new THREE.MeshStandardMaterial({color:'#3a2c22',roughness:.8,metalness:.3}),stk,{k:.9,kind:''});J.wire=put(Float32Array.from(V));J.wires=this.wires}
+}
+const sc=structuredClone(SCN[id]);if(id==='verdun_fr'){sc.field.third=78;sc.campaign=1}
+sc.field.broken=0; // si parte da trincee intatte: a romperle ci pensano le granate
+const w=new X(new THREE.Scene(),sc,{terr:{[id]:terr},tex,mdl:{}},{splat:16,grass:0});
+for(const m of w._m||[]){m.updateMatrix();const g=geo(m.geometry);J.mounds.push({g,mat:mat(m.material),p:m.position.toArray()})}
+J.H=put(w.H);J.H0=put(w.H0);J.mask=put(w.mask);J.nx=put(w.nx);J.nodes=w.nodes.map(n=>[+n.x.toFixed(3),+n.z.toFixed(3),n.k]);J.rooms=w.rooms;J.nic=w.nic;J.roofs=w.roofs;J.mgx=w.mgx;J.lamps=w.lampPos;J.ladders=w.ladders;J.dug=w.dug;J.pools=w.pools;J.trees=(w.treePos||[]).map(t=>t.map(v=>+v.toFixed(2)));
+// tracciati campionati ogni 0,2 m: linea media e trincea a traverse
+J.line={};for(const k of lineKeys()){J.line[k]={l:put(Float32Array.from({length:W*5+1},(_,i)=>line(i/5-W/2,k))),t:put(Float32Array.from({length:W*5+1},(_,i)=>tc(i/5-W/2,k))),f:put(Float32Array.from({length:W*5+1},(_,i)=>w.floor[k](i/5-W/2)))}}
+J.sc=sc;const body=Buffer.concat(chunks),head=Buffer.from(JSON.stringify(J));fs.mkdirSync('godot/data',{recursive:true});const hd=Buffer.alloc(8);hd.writeUInt32LE(head.length,0);hd.writeUInt32LE(body.length,4);
+fs.writeFileSync(`godot/data/${id}.world`,Buffer.concat([hd,head,zlib.zstdCompressSync(body)]));
+const cnt={};for(const i of J.inst){const k=i.kind||i.mat.map||'g'+i.g;cnt[k]=(cnt[k]||0)+i.n}console.log(w.rooms.map(q=>q.k+q.t).join(' '));console.log(id,(body.length/1e6).toFixed(1)+'MB','nodi',J.nodes.length,'geo',J.geo.length,'gruppi',J.inst.length,JSON.stringify(cnt),'modelli',J.models.reduce((a,b)=>a+b.n,0),'filo',J.wire[1]/24|0);
