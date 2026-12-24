@@ -31,7 +31,7 @@ func plan()->void:
 	if g.stage=="def":
 		# il contrattacco arriva dietro le granate a gas
 		ev={"t":g.zero-rnd(9,15),"kind":"shell","line":g.tgt,"team":1}
-	elif id=="somme_uk" and g.atk==0:
+	elif id=="somme_uk" and g.atk==0 and g.tgt==-1:
 		wind=Vector3(rnd(-.25,.25),0,-2.7)
 		ev={"t":g.zero-rnd(18,25),"kind":"cloud","line":g.tgt,"team":0}
 	elif randf()<.55:

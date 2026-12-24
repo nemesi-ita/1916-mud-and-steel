@@ -1533,3 +1533,221 @@ func vistab(v):
 				n+=1
 		print("SENZA %s contrasto %.3f sfondo %.2f"%[T[0],sm/(h*h*.22),gr/n])
 		T[1].call(true)
+func audio(v):
+	# registra davvero l'uscita: livello di ogni arma, vicina, a 100 e a 250 metri, piu' cannoni e granate
+	var g=m.g
+	var sn=g.snd
+	var rec=AudioEffectRecord.new()
+	AudioServer.add_bus_effect(0,rec)
+	AudioServer.set_bus_volume_db(0,0)
+	for k in sn.loops: sn.loops[k].stop()
+	g.set_process(false)
+	g.set_physics_process(false)
+	g.pl.set_process(false)
+	g.pl.set_physics_process(false)
+	sn.deaf(0)
+	await get_tree().create_timer(.6).timeout
+	var c=g.cam.global_position
+	var L=[]
+	for w0 in (sn.GUN if v.size()<1 else []): L.append([w0,sn.GUN[w0],.86])
+	for n in (["bma","bmb","bmc","c37","c57","c77","rack","bolt"] if v.size()>0 else []): L.append([n,n,1.0])
+	for e in L:
+		var o=""
+		for D in [0,8,100,250]:
+			for p in sn.pool: p.stop()
+			for p in sn.pp: p.stop()
+			await get_tree().create_timer(.12).timeout
+			rec.set_recording_active(true)
+			sn.play(e[1],null if D==0 else c+Vector3(0,0,-D),e[2],1.0,20)
+			await get_tree().create_timer(.5+D/343.0).timeout
+			rec.set_recording_active(false)
+			var r=rec.get_recording()
+			var pk=0.0
+			if r:
+				var d=r.data
+				for i in range(0,d.size()-1,2): pk=maxf(pk,absf(d.decode_s16(i))/32768.0)
+			o+=" %s %.3f"%[["prima persona","8 m","100 m","250 m"][[0,8,100,250].find(D)],pk]
+		print("AUDIO %-10s%s"%[e[0],o])
+func gara(v):
+	# il giocatore spara: il suono parte?
+	var p=m.g.pl
+	var a=m.g.snd.played.duplicate()
+	p.gate=0
+	p.clickq=true
+	for i in 6: await get_tree().physics_frame
+	for k in m.g.snd.played:
+		if m.g.snd.played[k]!=a.get(k,0): print("SPARO suono ",k)
+func ferite(v):
+	var g=m.g
+	var p=g.pl
+	m.god=false
+	for t in [["leg_",2],["arm_",2]]:
+		p.leg_=0
+		p.arm_=0
+		p.hp=60
+		p.set(t[0],t[1])
+		p.key["fwd"]=true
+		var lo=1e9
+		var hi=-1e9
+		var sl=1e9
+		var sh=-1e9
+		for i in 150:
+			await get_tree().process_frame
+			lo=minf(lo,g.cam.rotation.z)
+			hi=maxf(hi,g.cam.rotation.z)
+			sl=minf(sl,p.swy.x)
+			sh=maxf(sh,p.swy.x)
+			if i==90: await shot(v[0]+t[0])
+		p.key["fwd"]=false
+		print("FERITA %s rollio %.3f rad, fucile %.3f rad, arma %s, sdraiato %s, fasce %d"%[t[0],hi-lo,sh-sl,p.wpn,p.wp,p.fasce])
+		p.input("heal")
+		await get_tree().create_timer(3.0).timeout
+		print("   dopo la fascia: gamba %d braccio %d vita %d fasce %d"%[p.leg_,p.arm_,p.hp,p.fasce])
+	p.hp=40
+	p.arm_=2
+	p.fasce=0
+	p.input("heal")
+	await get_tree().create_timer(3.0).timeout
+	print("   senza fasce: braccio %d vita %d"%[p.arm_,p.hp])
+func testa(v):
+	# visibilita' della testa: occhi, fuori, corpo rimasto
+	var g=m.g
+	var p=g.pl
+	m.god=false
+	m.terza=false
+	p._down(Vector3(p.x,p.y,p.z-6),false,1,0)
+	await till([1.0])
+	var r=p.body
+	print("TESTA dagli occhi %s"%r.b.heads[0].visible)
+	m.terza=true
+	await till([2.5])
+	print("TESTA da fuori %s elmo %s"%[r.b.heads[0].visible,r.b.helmet.visible])
+	m.hud.visible=false
+	await shot(v[0])
+	p._final("Morto per le ferite")
+	m.terza=false
+	await till([.5])
+	p.spawn()
+	await till([.3])
+	print("TESTA corpo rimasto %s, giocatore vivo %s"%[r.b.heads[0].visible,p.alive])
+func campagna(v):
+	# tutta la campagna: v0 = vinci oppure perdi. Le ondate combattono davvero, le fasi si forzano solo alla fine
+	var g=m.g
+	var p=g.pl
+	m.god=true
+	var st=func(): return "%s atk %d da %d a %d, nemici %d, riserva %d, t %d"%[g.stage,g.atk,g.own,g.tgt,g.count(1),int(g.res),int(g.t)]
+	var clear=func():
+		g.breach=true
+		p.x=0.0
+		p.z=g.w.tc(0,g.tgt)
+		p.y=g.w.h(p.x,p.z)
+		g.dev_wipe()
+	print("CAMP inizio ",st.call())
+	g.t=maxf(g.t,g.zero+5)
+	var n=0
+	while g.stage=="att" and n<600:
+		clear.call()
+		n+=1
+		await get_tree().physics_frame
+	print("CAMP presa ",st.call())
+	var K=g.tgt
+	var mind=1e9
+	var inv=0
+	var mw=0
+	var t0=g.t
+	var T1=g.zero+(130 if v[0]=="vinci" else 40)
+	while g.stage=="def" and g.tgt==K and g.t<T1:
+		p.x=0.0
+		p.z=g.w.tc(0,g.tgt)
+		p.y=g.w.h(p.x,p.z)
+		await get_tree().physics_frame
+		mw=maxi(mw,g.wave)
+		for s in g.sol:
+			if s.team==1:
+				mind=minf(mind,absf(s.z-g.w.tc(s.x,K)))
+				if absf(s.z-g.w.tc(s.x,K))<3: inv=maxi(inv,1)
+	print("CAMP contrattacco linea %d: ondate %d, arrivati a %.1f m, entrati %s, tenuta %.2f, %s"%[K,mw,mind,inv>0,g.grip,st.call()])
+	if v[0]=="vinci":
+		n=0
+		while g.stage=="def" and n<4000:
+			g.wave=g.waves.size()
+			g.aq=0
+			g.dev_wipe()
+			n+=1
+			await get_tree().physics_frame
+		print("CAMP respinto ",st.call())
+		var far=0.0
+		for s in g.sol:
+			if s.team==1: far=maxf(far,absf(s.z-g.w.tc(s.x,g.tgt)))
+		print("CAMP difensori appostati %d, il piu' lontano dalla linea %.1f m"%[g.count(1),far])
+		g.t=maxf(g.t,g.zero+5)
+		n=0
+		while g.over==0 and n<900:
+			clear.call()
+			n+=1
+			await get_tree().physics_frame
+		print("CAMP fine: vinta %s, %s"%[not g.lostg,g.obj[0]])
+	else:
+		for giro in 2:
+			var k0=g.tgt
+			n=0
+			while g.over==0 and g.tgt==k0 and n<4000:
+				p.z=g.w.tc(0,2)
+				p.x=0.0
+				p.y=g.w.h(p.x,p.z)
+				if g.t>g.zero+1 and g.wave==0: g.wave=1
+				g.grip=0.0
+				if g.t>g.zero+1:
+					for s in g.sol.duplicate():
+						if s.team==0: g.kill(s,Vector3.UP,0,0,1)
+				if k0==1: p.z=g.w.tc(0,1)+30
+				n+=1
+				await get_tree().physics_frame
+			print("CAMP caduta la %d: "%k0,st.call()," finita ",g.over," persa ",g.lostg)
+	m.end() if g.over==0 else g.ui.end()
+	print("CAMP testo: ",m.L.at.text," | ",m.L.af.text.left(120))
+func lamenti(v):
+	if v.size()>1: seed(int(v[1]))
+	# battaglia vera per v0 secondi di gioco: voci di dolore al minuto e durata dell'agonia
+	var g=m.g
+	m.god=true
+	g.t=maxf(g.t,g.zero+20)
+	var a=g.snd.played.duplicate()
+	var t0=g.t
+	var on={}
+	var L=[]
+	var tot=0
+	var kk=g.killed+g.lost
+	var ph={}
+	while g.t<t0+float(v[0]) and g.over==0:
+		await get_tree().physics_frame
+		for r in g.rag:
+			if r.old or r.has("pl") or r.has("stable"): continue
+			var id=r.b.get_instance_id()
+			if r.agony>0 and not on.has(id): on[id]=g.t
+			elif r.agony<=0 and on.has(id) and on[id]>0:
+				L.append(g.t-on[id])
+				on[id]=-1.0
+	for k in ["scream","pain","agony","hurt","gurg"]: ph[k]=int(g.snd.played.get(k,0))-int(a.get(k,0))
+	var s=0.0
+	var mx=0.0
+	for x in L:
+		s+=x
+		mx=maxf(mx,x)
+	var vv=0
+	for k in ph: vv+=ph[k]
+	print("LAMENTI caduti %d, agonie finite %d, durata media %.1f s, massima %.1f, voci al minuto %.0f, voci per caduto %.2f %s"%[g.killed+g.lost-kk,L.size(),s/maxf(1,L.size()),mx,vv/((g.t-t0)/60.0),float(vv)/maxf(1,g.killed+g.lost-kk),ph])
+func medico(v):
+	# abbattuto, chiama e aspetta: il medico arriva e rialza?
+	var g=m.g
+	var p=g.pl
+	m.god=false
+	p._down(Vector3(p.x,p.y,p.z-6),false,1,0)
+	g.farT=1e9
+	g.art.bat=[]
+	var t0=g.t
+	while p.dy!=null and g.t<t0+75:
+		m.god=false
+		if fmod(g.t,8.0)<.02: p.input("jump")
+		await get_tree().physics_frame
+	print("MEDICO vivo %s dopo %.0f s, in piedi %s, vita %d, fasce %d"%[p.alive,g.t-t0,not p.wp,p.hp,p.fasce])

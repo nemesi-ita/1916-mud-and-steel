@@ -328,6 +328,14 @@ func medic(s:Sol)->void:
 	h.add_child(k)
 	for q in k.find_children("*","MeshInstance3D",true,false):
 		q.visibility_range_end=60
+# il giocatore a terra ha la precedenza: parte il medico libero piu' vicino, anche da lontano
+func _mine(s:Sol,r)->bool:
+	var c:Vector3=r.b.bone(0).origin
+	var d:=Vector2(c.x-s.x,c.z-s.z).length()
+	if d>170: return false
+	for q in g.sol:
+		if q.med and q!=s and q.team==s.team and q.down<=0 and Vector2(c.x-q.x,c.z-q.z).length()<d-.5: return false
+	return true
 func _pick(s:Sol):
 	var b=null
 	var bd:=60.0
@@ -336,15 +344,47 @@ func _pick(s:Sol):
 			var c:Vector3=r.b.bone(0).origin
 			var d:=Vector2(c.x-s.x,c.z-s.z).length()
 			if r.has("pl"):
-				d-=16
+				if not _mine(s,r): continue
+				return r
 			if r.has("call") and g.t-r.call<20:
 				d-=12
 			if d<bd:
 				bd=d
 				b=r
 	return b
+# se la parete della trincea lo ferma, il medico si issa o si cala verso il ferito invece di restare li'
+func _hop(s:Sol,r:Dictionary,c:Vector3,d:float,dt:float)->bool:
+	if s.has_meta("hop"):
+		var h:Array=s.get_meta("hop")
+		h[0]+=dt/.9
+		var k:=minf(1,h[0])
+		s.tsp=0
+		s.x=lerpf(h[1].x,h[2].x,k)
+		s.z=lerpf(h[1].y,h[2].y,k)
+		if k>=1: s.remove_meta("hop")
+		return true
+	if not is_same(s.get_meta("hr",null),r.b) or d<float(s.get_meta("hd",1e9))-.6:
+		s.set_meta("hr",r.b)
+		s.set_meta("hd",d)
+		s.set_meta("hs",0.0)
+	s.set_meta("hs",float(s.get_meta("hs",0.0))+dt)
+	if s.get_meta("hs")<2.5: return false
+	s.set_meta("hs",0.0)
+	s.set_meta("hd",1e9)
+	var u:=Vector2(c.x-s.x,c.z-s.z)/maxf(d,.01)
+	var inside:bool=g.w.in_trench(s.x,s.z)>0
+	var L:=minf(d-.7,1.6)
+	for i in range(3,17):
+		var q:=i*.25
+		if q>d-.6: break
+		if (g.w.in_trench(s.x+u.x*q,s.z+u.y*q)>0)!=inside:
+			L=q+.5
+			break
+	s.set_meta("hop",[0.0,Vector2(s.x,s.z),Vector2(s.x,s.z)+u*minf(L,maxf(.2,d-.6))])
+	return true
 func medic_ai(s:Sol,dt:float,fd:float)->bool:
-	if fd<5 or s.st in ["wait","lad","out","climb"]:
+	var me:bool=g.pl.dy!=null and s.team==0
+	if fd<5 or s.st=="climb" or not me and s.st in ["wait","lad","out"]:
 		return false
 	s.pt-=dt
 	if s.pat==null or s.pt<0:
@@ -359,10 +399,17 @@ func medic_ai(s:Sol,dt:float,fd:float)->bool:
 	if r.agony<=0 or not is_instance_valid(r.b) or r.has("end") and Vector2(s.x-r.b.bone(0).origin.x,s.z-r.b.bone(0).origin.z).length()>4:
 		s.pat=null
 		return false
+	if s.st in ["wait","lad","out"] and not r.has("pl"):
+		s.pat=null
+		return false
 	var c:Vector3=r.b.bone(SBody.CHEST).origin
 	var d:=Vector2(c.x-s.x,c.z-s.z).length()
 	if d>1.15:
-		s.crouch=s.supp>.8
+		s.crouch=s.supp>.8 and not r.has("pl")
+		if r.has("pl"):
+			if _hop(s,r,c,d,dt): return true
+			g._trek(s,c.x,c.z,3.9)
+			return true
 		g._trek(s,c.x,c.z,1.3 if s.supp>1.5 else 2.7)
 		s.ht+=dt
 		if s.ht>22:
@@ -386,6 +433,7 @@ func medic_ai(s:Sol,dt:float,fd:float)->bool:
 # rimette in piedi un ferito; chi ha perso un arto resta a terra, fasciato
 func revive(r:Dictionary)->void:
 	r.erase("by")
+	if not is_instance_valid(r.b) or r.b.is_queued_for_deletion(): return
 	if r.has("pl"):
 		g.pl.saved()
 		return

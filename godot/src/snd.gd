@@ -11,6 +11,7 @@ var lpf:AudioEffectLowPassFilter
 var cam:Camera3D
 var vol:=.85
 var mem:={}
+var played:={} # quante volte e' partito ogni suono: serve alle prove
 # voce di ogni arma: ciascuna ha registrazioni da vicino (_n), a media distanza (_m), lontane (_f) e in prima persona (_p)
 const GUN:={"smle":"smle","g98":"gew","lebel":"leb","mp18":"mp","m1897":"pump","lewis":"lew","chauchat":"cha","webley":"pis","ruby":"pis","luger":"pis","vickers":"vic","mg08":"max","hotchkiss":"hot"}
 # pesca una variante che non si e' sentita da poco
@@ -51,6 +52,10 @@ func _ready()->void:
 		c.release_ms=160
 		c.gain=2
 		AudioServer.add_bus_effect(b,c)
+		# niente distorsione quando sparano tutti insieme
+		var l:=AudioEffectHardLimiter.new()
+		l.ceiling_db=-.8
+		AudioServer.add_bus_effect(0,l)
 	else:
 		lpf=AudioServer.get_bus_effect(AudioServer.get_bus_index("Mondo"),0)
 	for f in ResourceLoader.list_directory("res://sfx"):
@@ -62,6 +67,8 @@ func _ready()->void:
 		else:
 			continue
 		lib[f.get_basename().rstrip("0123456789")].append(load("res://sfx/"+f))
+	# il movimento della pompa ha un nome suo, altrimenti si confonde con lo sparo del Winchester
+	lib["rack"]=lib["pump"]
 	for i in 84:
 		var p:=AudioStreamPlayer3D.new()
 		p.bus="Mondo"
@@ -92,8 +99,10 @@ func stop()->void:
 func lv(n:String,x:float)->void:
 	loops[n].volume_db=lerpf(loops[n].volume_db,linear_to_db(maxf(x,.0001)),.25)
 func play(n:String,p=null,v:=1.0,pitch:=1.0,ref:=8.0)->void:
-	if not lib.has(n):
+	# le armi hanno solo registrazioni con suffisso (_n, _m, _f, _p): cercare il nome nudo le rendeva mute
+	if not lib.has(n) and not lib.has(n+"_n"):
 		return
+	played[n]=int(played.get(n,0))+1
 	var pt:=pitch*randf_range(.955,1.045)
 	if lib.has(n+"_n"):
 		pt=pitch*randf_range(.975,1.025)

@@ -519,19 +519,24 @@ func epitaph(p:Dictionary)->void:
 func clock()->String:
 	var s:float=cur.time[0]*3600+cur.time[1]*60+g.t-g.zero
 	return "%02d:%02d"%[int(s/3600),int(s/60)%60]
+# se il contrattacco riesce: che cosa accadde davvero
+const LOST:={"somme_uk":"Qui i tedeschi hanno ripreso tutto. Andò così anche nella realtà: la sera del 1° luglio l’Ulster, senza munizioni e con i fianchi scoperti, dovette lasciare la Schwaben Redoubt.",
+"somme_de":"Qui i britannici hanno ripreso tutto. Nella realtà la ridotta tornò tedesca quella notte e resistette fino a ottobre.",
+"verdun_de":"Qui i cacciatori hanno ripreso tutto. Nella realtà gli uomini di Driant contrattaccarono e ripresero qualche posto, ma il bosco cadde il giorno dopo.",
+"verdun_fr":"Qui i tedeschi hanno ripreso tutto. Nella realtà, attorno a Douaumont, i loro contrattacchi dei giorni seguenti furono respinti e il forte rimase francese."}
 func end()->void:
 	paused=true
 	get_tree().paused=true
 	hud.visible=false
 	L.ah.text="%s, %s"%[cur.battle,cur.date]
-	L.at.text="La trincea è perduta" if g.lostg else ("Tre linee prese" if g.camp else "La trincea è presa")
+	L.at.text="La trincea è perduta" if g.lostg else ("Tre linee prese" if g.w.ln.has(-3) else "Due linee prese e tenute")
 	var t:=[]
 	for f in g.fallen.slice(-14):
 		t.append("%s, %d anni. %s alle %s"%[f.n,f.a,f.get("how","Ucciso"),f.t])
 	t.append("%s, %d anni. Vivo, per ora"%[g.pl.id.n,g.pl.id.a])
 	L.names.text="\n".join(t)
 	L.tot.text="Attorno a te, in questi pochi metri: %d caduti fra i tuoi, %d fra i loro."%[g.lost,g.killed]
-	L.af.text="\n".join(cur.after) if not g.lostg else "Qui i tedeschi hanno ripreso tutto. Nella realtà, attorno a Douaumont, i loro contrattacchi dei giorni seguenti furono respinti e il forte rimase francese."
+	L.af.text="\n".join(cur.after) if not g.lostg else LOST.get(cur.id,"")
 	show_("after")
 	snd.master(.12,1)
 # --- comandi
@@ -637,5 +642,5 @@ func _process(dt:float)->void:
 	idT-=dt
 	for e in [["sub",subT],["hint",hintT],["id",idT if p.alive else 0.0]]:
 		L[e[0]].modulate.a=clampf(e[1]*2.5,0,1)
-	if p.alive and p.hp<55 and p.bleed>0 and p.band<=0 and hintT<0:
-		hint("Stai perdendo sangue. %s per fasciarti."%Keys.key("heal"),2)
+	if p.alive and p.band<=0 and hintT<0 and (p.hp<55 and p.bleed>0 or p.leg_+p.arm_>0):
+		hint(("Stai perdendo sangue. " if p.bleed>0 and p.hp<55 else ("La gamba cede. " if p.leg_>0 else "Il braccio trema. "))+("%s per fasciarti, fasce: %d."%[Keys.key("heal"),p.fasce] if p.fasce>0 else "Fasce finite: serve l’infermeria."),2)

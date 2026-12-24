@@ -151,7 +151,12 @@ func clean()->void:
 	gate=.7
 var arm_:=0 # 0 sano, 1 ferito, 2 spezzato
 var leg_:=0
-var bende:=6
+var bende:=6 # del medico, per i compagni
+var bfree:=false # medicazione dell'infermeria: non consuma fasce
+var fasce:=3 # per le proprie ferite: ognuna rimette a posto tutto, anche un arto spezzato
+var lw:=0.0 # quanto traballa il corpo (gamba) e il fucile (braccio)
+var aw:=0.0
+var swy:=Vector2.ZERO # di quanto il fucile ferito devia dal punto mirato
 var tend:=0.0
 var mask:=false
 var maskT:=0.0 # quanto la maschera copre la visuale
@@ -221,6 +226,9 @@ func spawn(first:=false)->void:
 	arm_=0
 	leg_=0
 	bende=6
+	fasce=3
+	lw=0
+	aw=0
 	tend=0
 	dy=null
 	mask=false
@@ -238,6 +246,7 @@ func spawn(first:=false)->void:
 	stam=1
 	crouch=0
 	prone=0
+	_head(true)
 	body=null
 	dead_shown=false
 	id=who()
@@ -368,12 +377,6 @@ func input(e:String)->void:
 		if dead_shown and deadT>4.6 and e=="jump":
 			_respawn()
 		return
-	if leg_==2 and e in ["jump","crouch","prone"]:
-		g.ui.sub("La gamba non ti regge")
-		return
-	if arm_==2 and (e=="reload" or e=="melee" and wpn!="knife" or e=="knife" and wpn=="knife" and W.id!="pistol"):
-		g.ui.sub("Il braccio è spezzato: solo coltello e granate")
-		return
 	if gate>0 and not e in ["crouch","prone"]:
 		return
 	if gr!=null:
@@ -463,8 +466,11 @@ func input(e:String)->void:
 			_mantle()
 		"heal":
 			if (hp<100 or arm_>0 or leg_>0) and band<=0:
-				band=2.6
-				g.ui.sub("Ti fasci la ferita")
+				if fasce<=0:
+					g.ui.sub("Fasce finite: raggiungi l’infermeria")
+				else:
+					band=2.6
+					g.ui.sub("Ti fasci la ferita")
 func _respawn()->void:
 	spawn()
 	for i in 6:
@@ -734,7 +740,7 @@ func _mg_step(dt:float)->void:
 			m.rl=0
 			m.belts-=1
 			m.ammo=m.cap
-			g.snd.play("pump",null,.8,.8)
+			g.snd.play("rack",null,.8,.8)
 	elif key.get("fire",false) and m.jam<=0 and m.t<=0:
 		if m.ammo<=0:
 			if m.belts>0:
@@ -781,9 +787,9 @@ func _shot()->void:
 	kick=W.kick
 	hotm=minf(1.0,hotm+(.16 if W.auto else .55))
 	var e:=eye()+_lean()
-	var dir:=-g.cam.global_basis.z
+	var dir:=(-g.cam.global_basis.z+g.cam.global_basis.y*swy.y-g.cam.global_basis.x*swy.x).normalized()
 	var s:=lerpf(W.sp,W.spA,ads)*(1+mv*1.2)*(1-.35*maxf(crouch,prone))
-	g.snd.play(Snd.GUN.get(W.mdl,"smle"),null,.72 if W.auto else .86)
+	g.snd.play(Snd.GUN.get(W.mdl,"smle"),null,.95 if W.auto else 1.2)
 	var mz:=gun.to_global(Vector3(0,.018,W.mz))
 	g.fx.muzzle(mz,dir,.85,true)
 	if W.id=="shotgun":
@@ -935,20 +941,18 @@ func hurt(d:float,from:Vector3,ex:=false,rg:=-1,pw:=1.0)->void:
 			hp-=rnd(24,36)
 			if leg:
 				leg_=2
-				wp=true
-				wc=false
-				g.ui.sub("Gamba spezzata! Striscia fino a un medico o all’infermeria",true)
+				g.ui.sub("Gamba spezzata! Ti reggi a malapena",true)
 			else:
 				arm_=2
-				if W.id!="pistol":
-					_swap("knife")
-				g.ui.sub("Braccio spezzato! Ti restano coltello e granate",true)
+				g.ui.sub("Braccio spezzato! Il fucile non sta fermo",true)
 		else:
 			hp-=rnd(14,24)
 			if leg:
 				leg_=maxi(leg_,1)
+				g.ui.sub("Colpito alla gamba")
 			else:
 				arm_=maxi(arm_,1)
+				g.ui.sub("Colpito al braccio")
 	else:
 		hp-=d
 	if hp>0:
@@ -987,6 +991,7 @@ func _fallen(from:Vector3,ex:bool,h:int,agony:float)->void:
 	g.snd.lv("maskb",0)
 	var s:=g._mk(0,x,z,yaw)
 	s.y=y
+	s.set_meta("pl",true)
 	s.b.position.y=y
 	if W.id!="rifle":
 		g._give(s,W.mdl)
@@ -1028,10 +1033,7 @@ func _down(from:Vector3,ex:bool,rg:int,h:int)->void:
 	if rg==0:
 		body.belly=true
 	body.sc=1e9
-	for m in body.b.heads:
-		m.visible=false
-	if body.b.helmet:
-		body.b.helmet.visible=false
+	body.hm=body.b.helmet!=null and body.b.helmet.visible
 	# tappo nel colletto: da qui non si deve vedere dentro la giubba vuota
 	var at:=BoneAttachment3D.new()
 	at.bone_name="neck"
@@ -1047,9 +1049,21 @@ func _down(from:Vector3,ex:bool,rg:int,h:int)->void:
 	mi.material_override=mt
 	mi.position=Vector3(0,-.045,-.005)
 	at.add_child(mi)
+	body.plug=mi
+	_head(outside())
 	pitch=clampf(pitch,-.5,.3)
 	g.snd.play("scream",null,.55,rnd(.95,1.05))
 	g.ui.sub({0:"Colpito al ventre",1:"Colpito al torace"}.get(rg,"Hai perso un arto"),true)
+# dagli occhi del ferito la testa non si deve vedere, da fuori e sul corpo rimasto a terra si'
+func _head(on:bool)->void:
+	if body==null or not body.has("plug") or not is_instance_valid(body.b): return
+	if body.get("hv",null)==on: return
+	body.hv=on
+	for m in body.b.heads:
+		m.visible=on and not bool(body.b.hide>>2&1)
+	if body.b.helmet:
+		body.b.helmet.visible=on and body.hm
+	if is_instance_valid(body.plug): body.plug.visible=not on
 func _choice(e:String)->void:
 	if dy.end!="" or dy.t<1.0:
 		return
@@ -1147,18 +1161,20 @@ func saved()->void:
 	bleed=0
 	arm_=0
 	leg_=1 if torn else 0
-	wp=true
+	fasce=maxi(fasce,1)
+	# il medico lo rialza: da sdraiato torna in piedi
+	wp=false
 	wc=false
 	prone=1
 	vy=0
 	wpn="gun"
 	lens=.3
 	g.snd.deaf(0)
-	g.ui.sub("Il medico ti ha rimesso insieme",true)
+	g.ui.sub("Il medico ti ha rimesso in piedi",true)
 func _lean()->Vector3:
 	return Vector3(-cos(yaw),0,sin(yaw))*lean*.42-Vector3(0,absf(lean)*.06,0)
 func _mantle()->void:
-	if mant>0 or vy!=0 or leg_==2:
+	if mant>0 or vy!=0:
 		return
 	var f:=Vector2(sin(yaw),cos(yaw))
 	var d:=.3
@@ -1230,11 +1246,6 @@ func _physics_process(dt:float)->void:
 	if seat!=null:
 		_seat_step(dt)
 		return
-	if leg_==2:
-		wp=true
-		wc=false
-	if arm_==2 and wpn=="gun" and W.id!="pistol":
-		wpn="knife"
 	var f:=Vector2(sin(yaw),cos(yaw))
 	var r:=Vector2(-f.y,f.x)
 	var mx:=float(key.get("right",false))-float(key.get("left",false))
@@ -1250,9 +1261,14 @@ func _physics_process(dt:float)->void:
 		if band<=0:
 			band=0
 			hp=minf(100,hp+45)
-			arm_=maxi(0,arm_-1)
-			leg_=maxi(0,leg_-1)
+			arm_=0
+			leg_=0
 			bleed=0
+			if bfree:
+				bfree=false
+			else:
+				fasce-=1
+				g.ui.sub("Ferita fasciata. "+["Era l’ultima fascia","Ti resta una fascia","Ti restano due fasce"][clampi(fasce,0,2)])
 			g.snd.play("breath",null,.7)
 	if burn>0:
 		burn-=dt*(1.0 if prone<.6 else (3.2 if vel.length()<.2 else 5.0))
@@ -1270,7 +1286,7 @@ func _physics_process(dt:float)->void:
 		stay=false
 	if not wc and not wp:
 		stay=false
-	var run:bool=key.get("run",false) and not (stay and slide<=0) and mz>.3 and stam>.05 and not key.get("aim",false) and mg==null and band<=0 and burn<=0 and leg_==0 or burn>0 and mz>.3 and leg_<2
+	var run:bool=key.get("run",false) and not (stay and slide<=0) and mz>.3 and stam>.05 and not key.get("aim",false) and mg==null and band<=0 and burn<=0 and leg_<2 or burn>0 and mz>.3
 	if run and (wc or wp) and slide<=0 and not stay:
 		wc=false
 		wp=false
@@ -1294,7 +1310,7 @@ func _physics_process(dt:float)->void:
 	ads=lerpf(ads,1.0 if key.get("aim",false) and wpn=="gun" and W.id!="flame" and rel<=0 and thr<=0 and stabT<=0 and mant<=0 and band<=0 and not run else 0.0,minf(1,dt*10))
 	var wet:float=g.sc.ground.wet
 	var up:=clampf((w.h(x+vel.x*.12,z+vel.y*.12)-w.h(x-vel.x*.12,z-vel.y*.12))/maxf(.24*vel.length(),.05),-.6,.8)
-	var v:float=(5.0 if run else 2.6)*(1.1 if wpn=="knife" else 1.0)*Cls.C[cls].v*(1-.45*crouch)*(1-.8*prone)*(1-.45*ads)*(.72 if hp<45 else 1.0)*(.68 if leg_==1 else 1.0)*(.4 if band>0 else 1.0)*(1-.13*wet)*(1-.45*maxf(0,up)-.12*minf(0,up))
+	var v:float=(5.0 if run else 2.6)*(1.1 if wpn=="knife" else 1.0)*Cls.C[cls].v*(1-.45*crouch)*(1-.8*prone)*(1-.45*ads)*(.72 if hp<45 else 1.0)*[1.0,.78,.60][leg_]*(.4 if band>0 else 1.0)*(1-.13*wet)*(1-.45*maxf(0,up)-.12*minf(0,up))
 	if mz<0:
 		v*=.75
 	if w.wire_at(x,z)!=null and (mx!=0 or mz!=0):
@@ -1385,7 +1401,7 @@ func _physics_process(dt:float)->void:
 	var cy:float=1-cyc/W.cd if cyc>0 else 0.0
 	if cy>.3 and not b1:
 		b1=true
-		g.snd.play("pump" if W.id=="shotgun" else "bolt",null,.75)
+		g.snd.play("rack" if W.id=="shotgun" else "bolt",null,.5)
 		g._casing(gun.to_global(Vector3(.03,.05,-.04)),yaw)
 	if rel>0:
 		var b:=int(rel/.6)
@@ -1487,6 +1503,7 @@ func _process(dt:float)->void:
 	var cam:=g.cam
 	var t:=g.t
 	recoil=recoil.lerp(Vector2.ZERO,minf(1,dt*7))
+	_head(outside())
 	if outside():
 		_out_cam(dt)
 		return
@@ -1539,9 +1556,17 @@ func _process(dt:float)->void:
 	var ld:=sin(land*PI)*.11
 	var r:=Vector3(-cos(yaw),0,sin(yaw))
 	cam.position=eye()+_lean()+r*bx+Vector3(0,by-ld,0)
-	var sw:=(1.2-stam)*.0036+supp*.004+.0010+(.0075 if arm_>0 else 0.0)
+	var sw:=(1.2-stam)*.0036+supp*.004+.0010+aw*.0035
+	# gamba ferita: a ogni secondo passo il corpo cede e si sbanda; da fermi si oscilla
+	lw=lerpf(lw,[0.0,.6,1.0][leg_]*(1.0-.9*prone),minf(1,dt*4))
+	aw=lerpf(aw,[0.0,.6,1.0][arm_]*(1.0-.45*prone-.15*crouch),minf(1,dt*4))
+	var lim:=pow(maxf(0,sin(bob*.5)),2)*B
+	var stag:=lw*(sin(bob*.5+.6)*.055*B+sin(t*1.15)*.016+sin(t*2.7)*.006)
+	cam.position+=Vector3(0,-lim*.085*lw,0)+r*(sin(bob*.5)*.055*B+sin(t*1.15)*.022)*lw
+	# braccio ferito: il fucile trema e scivola via, e il colpo va dove punta la canna
+	swy=Vector2(sin(t*1.9)*.55+sin(t*3.7+1.3)*.35+sin(t*11.3)*.16,sin(t*1.4+.7)*.6+sin(t*4.3)*.30+sin(t*13.1)*.16)*aw*lerpf(.030,.020,ads)
 	var lat:=Vector2(vel.x*r.x+vel.y*r.z,0).x
-	cam.rotation=Vector3(clampf(pitch+recoil.y,-1.5,1.5)+sin(t*1.3)*sw+sin(t*47)*.028*sk+(sin(mant*3.1)*-.24 if mant>0 else 0.0)-ld*.35,yaw+PI-recoil.x+cos(t*.9)*sw+sin(t*39)*.022*sk,-lat*.0075+sin(bob)*.007*B-lean*.16+slide*.05+sin(t*31)*.03*sk+sin(t*1.1)*shock*.07)
+	cam.rotation=Vector3(clampf(pitch+recoil.y,-1.5,1.5)+sin(t*1.3)*sw+sin(t*47)*.028*sk+(sin(mant*3.1)*-.24 if mant>0 else 0.0)-ld*.35,yaw+PI-recoil.x+cos(t*.9)*sw+sin(t*39)*.022*sk,-lat*.0075+sin(bob)*.007*B+stag-lean*.16+slide*.05+sin(t*31)*.03*sk+sin(t*1.1)*shock*.07)
 	_dof()
 	cam.fov=lerpf(cam.fov,lerpf(78.0 if run or slide>.2 else 72.0,44.0 if W.id=="rifle" else 52.0,ads),minf(1,dt*11))
 	# la canna fuma dopo i colpi
@@ -1568,6 +1593,8 @@ func _process(dt:float)->void:
 	var tl:=atan((W.sy-W.fy)/.62)
 	gun.position=Vector3(lerpf(.125,0,ads)+bx*.45+lag.x*.4-cc*.02-st*.10,lerpf(-.165,-(W.sy+.25*tl),ads)+by*.32-lag.y*.3-hid*.5-rl*.05+st*.03-rn*.05-draw*.35+idle+ld*.3,lerpf(-.30,-.235,ads)-(.17 if W.id=="pistol" else 0.0)+kick*.055*(1+ads*.3)-st*.42+hid*.1)
 	gun.rotation=Vector3(lerpf(.02,tl,ads)+kick*.055*(1-ads*.65)+rl*.32+cc*.07+rn*.22-hid*.5+lag.y*.6-draw*.4,lerpf(.05,0,ads)+lag.x*.9+rn*.62,rl*.38-cc*.13-rn*.15-lag.x*1.2+lean*.05*(1-ads))
+	gun.rotation+=Vector3(swy.y,swy.x,swy.x*1.5)
+	gun.position+=Vector3(-swy.x*.10,swy.y*.10-aw*.012*(1-ads),0)
 	# fucili incrociati durante la lotta
 	if gr!=null and wpn!="knife":
 		var j2:=sin(t*8.0)*.02
@@ -1838,10 +1865,10 @@ func hud()->Array:
 		var m=mg
 		return ["…" if m.rl>0 else str(m.ammo),"/ %d %s"%[m.belts,"lastrine" if m.type=="hotchkiss" else "nastri"],{"mg08":"MG 08","vickers":"Vickers","hotchkiss":"Hotchkiss Mle 1914"}[m.type]+(" — rovente" if m.heat>.6 else "")]
 	if wpn=="knife":
-		return ["","",g.sc.att.knife]
+		return ["","",g.sc.att.knife+", fasce %d"%fasce]
 	if W.id=="flame":
 		return [("%.1f"%fuel if fuel<10 else str(int(fuel))).replace(".",","),"secondi di getto",W.name]
-	return [str(mag),"/ %d"%pool,W.name+(", bende %d"%bende if cls=="medico" else ("  ·  artiglieria %d / %d / %d"%g.cm.stock[0] if cls=="comandante" else ""))]
+	return [str(mag),"/ %d"%pool,W.name+", fasce %d"%fasce+(", bende per gli altri %d"%bende if cls=="medico" else ("  ·  artiglieria %d / %d / %d"%g.cm.stock[0] if cls=="comandante" else ""))]
 
 # --- corpo a corpo: lui ti e' addosso, vince chi spinge di piu'
 var gr=null
@@ -2127,6 +2154,7 @@ func resupply()->void:
 		fuel=W.fuel
 	nades_=maxi(nades_,Cls.C[cls].nades)
 	bende=6
+	fasce=3
 	hp=100
 	stam=1
 	bleed=0
@@ -2231,10 +2259,12 @@ func _act()->void:
 				bleed=0
 				gasd=0
 				band=1.4
+				bfree=true
 				arm_=0
 				leg_=0
 				bende=6
-				g.ui.sub("Ti steccano e ti fasciano")
+				fasce=3
+				g.ui.sub("Ti steccano, ti fasciano e ti danno tre fasce")
 		return
 	var d=_dug()
 	if d!=null:

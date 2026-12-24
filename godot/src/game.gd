@@ -143,7 +143,8 @@ func setup(scn:String,quality:int,q:Dictionary,s:Snd,u,cls:String,arm:String)->v
 	cm=Cmd.new(self)
 	cm.officers(true)
 	gas=Gas.new(self)
-	camp=sc.has("campaign")
+	camp=true
+	_rear()
 	_build_marks()
 	for i in 6:
 		w.update(cam.position)
@@ -768,10 +769,21 @@ func knock(s:Sol,v:Vector3,tm:float)->void:
 	s.stT=0
 	w.need(s.x,s.z)
 	s.b.ragdoll(v)
+# chi cade muore in pochi secondi; solo chi ha un medico vicino resta in bilico abbastanza da essere raggiunto
+func _short(s:Sol,a:float)->float:
+	if a<=0 or s.has_meta("pl"): return a
+	if s.burn>0: return minf(a,4.0)
+	if a>14 and randf()<.5:
+		if s.team==0 and pl.alive and pl.cls=="medico" and Vector2(pl.x-s.x,pl.z-s.z).length()<30: return 22.0
+		for q in sol:
+			if q.med and q.team==s.team and q!=s and Vector2(q.x-s.x,q.z-s.z).length()<13: return 15.0
+	return minf(a,rnd(1.5,6.0))
 func kill(s:Sol,v:Vector3,agony:=0.0,hid:=0,bn:=1,imp:=Vector3.ZERO):
 	if s.hp<=-900:
 		return null
 	s.hp=-999
+	var a0:=agony
+	agony=_short(s,agony)
 	sol.erase(s)
 	var burst:=(hid>>20&1)==1
 	hid&=(1<<20)-1
@@ -814,15 +826,19 @@ func kill(s:Sol,v:Vector3,agony:=0.0,hid:=0,bn:=1,imp:=Vector3.ZERO):
 	if s.team==1 and agony>0 and s.nade>0 and s.burn<=0 and randf()<.05 and Vector2(pl.x-s.x,pl.z-s.z).length()<9:
 		toss(s,s.pos()+Vector3(0,.6,0),Vector3(rnd(-.4,.4),.5,rnd(-.4,.4)),sc.def.nade,3.6)
 		ui.sub("Ha una granata in mano!",true)
-	if agony>14 and bn!=0 and (bn>=7 or randf()<.4) and not (hid>>3&3):
+	if a0>14 and agony>3 and bn!=0 and randf()<.3 and not (hid>>3&3):
 		r.crawl=Vector3(rnd(-.4,.4),0,-1.0 if s.team else 1.0).normalized()
 	for l in SBody.CHILD:
 		if hid>>l&1 and not _parent_hidden(hid,l):
 			_spurt(r,_bone_of(l) if l!=2 else SBody.NECK,rnd(4,10))
 	var p:=s.pos()+Vector3(0,1.4,0)
 	if agony>0:
-		snd.play("scream",p,1,rnd(.88,1.1),12)
-		if randf()<.4:
+		# un grido, non un coro: meta' cade con un gemito soffocato
+		if s.has_meta("pl") or randf()<.42:
+			snd.play("scream",p,1,rnd(.88,1.1),12)
+		else:
+			snd.play("hurt" if randf()<.6 else "gurg",p,.85,1,9)
+		if randf()<.15:
 			say(_cry(s.team),p)
 	elif randf()<.5:
 		snd.play("hurt" if randf()<.6 else "gurg",p,.85,1,9)
@@ -866,12 +882,13 @@ func _cull_body()->void:
 	var bd:=-1.0
 	for i in rag.size()-6:
 		var d:float=rag[i].b.global_position.distance_to(cam.global_position)+(20 if rag[i].old else 0)
-		if d>bd and not rag[i].has("pl"):
+		# mai il giocatore ne chi un medico sta curando: resterebbe un soldato senza corpo
+		if d>bd and not rag[i].has("pl") and not (rag[i].has("by") and rag[i].by!=null and rag[i].by.hp>0):
 			bd=d
 			bi=i
 	if bi>=0:
 		var r=rag[bi]
-		spurts=spurts.filter(func(q):return q.r!=r)
+		spurts=spurts.filter(func(q):return not is_same(q.r,r))
 		r.b.queue_free()
 		rag.remove_at(bi)
 func _cry(tm:int)->String:
@@ -1783,17 +1800,18 @@ func _bodies(dt:float)->void:
 				nsim+=int(b.sim!=null)
 				if b.sim==null and r.agony>0 and not r.has("stable") and nsim<13 and fx.near(c,24):
 					_wake(r)
-				if r.sc<0:
-					r.sc=rnd(2,6)
+				if r.sc<0 and int(r.get("moan",0))<1:
+					r.sc=rnd(4,9)
+					r.moan=1
 					snd.play(["scream","pain","agony"].pick_random() if r.agony>9 and randf()<.5 else "pain",b.bone(SBody.HEAD).origin,.85,rnd(.88,1.08),9)
 					b.face(rnd(.4,1),0)
-					if randf()<.35:
+					if randf()<.12:
 						say(_cry(r.team),c)
 				if b.sim and not r.has("stable"):
 					_writhe(r,dt)
 				if r.agony<=0:
 					b.face(.25,.35 if randf()<.6 else 1.0)
-					snd.play("gurg",c,.6)
+					if randf()<.3: snd.play("gurg",c,.6)
 		if b.sim:
 			b.unsink(w,dt)
 			var hc:=c.y-w.hs(c.x,c.z)
@@ -1918,7 +1936,7 @@ func _garrison()->void:
 	var n:=13 if Q.att>45 else (11 if Q.att>30 else 8)
 	# due uomini dietro ogni barricata
 	for b in w.bars:
-		if absf(b.z-w.tc(b.x,tgt))>36 or tgt==-3 and b.k!=-3:
+		if absf(b.z-w.tc(b.x,tgt))>36 or tgt==last() and b.k!=last():
 			continue
 		for e in [1.0,-1.0]:
 			var px:float=b.x+b.u.x*1.05*e
@@ -1938,7 +1956,7 @@ func _garrison()->void:
 				C.append([r.x+a,r.z-r.s*.2,2.0])
 	for q in w.nodes:
 		var k:=int(q.y)
-		if absf(q.x)<62 and (k==5 and tgt==-1 and q.z<w.tc(q.x,-1)-3 and q.z>w.tc(q.x,-2)-2 or k==sup() and sup()!=0 or k==-3 and tgt==-3):
+		if absf(q.x)<62 and (k==5 and tgt==-1 and q.z<w.tc(q.x,-1)-3 and q.z>w.tc(q.x,-2)-2 or k==sup() and sup()!=0 or k==tgt and tgt==last()):
 			C.append([q.x,q.z,1.3 if k==5 else .7])
 	var k:=0
 	for i in 400:
@@ -1981,6 +1999,12 @@ func _weather(dt:float)->void:
 		fx.add("smoke",Vector3(x,w.h(x,z)+.7,z),Vector3(.5,.12,.2),2.0,rnd(5,8),rnd(8,13),Color(.42,.41,.39),.16)
 # --- soldati: movimento a ogni passo, decisioni a turni
 func _step(s:Sol,dt:float)->void:
+	if not is_instance_valid(s.b) or s.b.is_queued_for_deletion():
+		sol.erase(s)
+		s.hp=-999
+		if s.mg!=null: s.mg.gun=null
+		if s.cn!=null: s.cn.gun=null
+		return
 	if ui.frozen and s.team==1 and s.down<=0 and pl.gr==null:
 		s.tsp=0
 		s.sp=0
@@ -2369,7 +2393,7 @@ func _think(s:Sol,dt:float)->void:
 		return
 	var T:=t
 	var L:=s.ln
-	if s.mg==null and t>zero-2 and (s.med or s.st=="storm" or s.st=="hold"):
+	if s.mg==null and (t>zero-2 or s.med and pl.dy!=null) and (s.med or s.st=="storm" or s.st=="hold"):
 		var F0:=_foe(s)
 		if s.med and fer.medic_ai(s,dt,F0[1]):
 			return
@@ -2757,13 +2781,28 @@ var aqt:=0.0
 var lostg:=false
 var bomb:Array=[] # ricoveri minati dal giocatore
 func sup()->int:
-	return {-1:-2,-2:-1,1:2}.get(tgt,0)
+	# linea di riserva di chi difende la linea contesa
+	if tgt==1: return 2
+	if stage=="def": return -1 if tgt==-2 else 0
+	return -2 if tgt==-1 else 0
+# ultima linea nemica, linea da tenere contro il contrattacco e punto da cui il nemico ritorna
+func last()->int: return -3 if w.ln.has(-3) else -2
+func keep()->int: return last()+1
+func rear()->int: return -3 if w.ln.has(-3) else -4
+# dove non c'e' una terza linea il contrattacco parte dal terreno dietro la seconda, fin quasi al bordo del campo
+func _rear()->void:
+	if w.ln.has(-3) or w.ln.has(-4): return
+	for d in [w.ln,w.tr,w.fl]:
+		var a:PackedFloat32Array=d[-2].duplicate()
+		if not is_same(d,w.fl):
+			for i in a.size(): a[i]=maxf(-193.0,a[i]-44.0)
+		d[-4]=a
 func todo(s)->float: # metri che mancano a un attaccante per arrivare alla linea contesa
 	return (s.z-w.tc(s.x,tgt))*sg
 func out(q)->bool: # e' uscito dalla linea di partenza
 	return (w.tc(q.x,own)-q.z)*sg>1.5
 func zmin(x:float)->float:
-	return w.line(x,-3)-42 if w.ln.has(-3) else w.line(x,-1)-58
+	return w.line(x,-3)-42 if w.ln.has(-3) else maxf(-198.0,minf(w.line(x,-1)-58,w.line(x,-4)-5))
 func home()->int:
 	# si rientra dalla trincea da cui e' partito l'attacco, o da quella subito dietro la linea che si difende
 	return own if stage=="att" else {-2:-1,-3:-2,-1:1,1:2}.get(tgt,tgt)
@@ -2940,29 +2979,36 @@ func dev_jump()->void:
 	pl.vy=0
 	ui.sub("Sei nella trincea" if stage=="att" else "Sei sulla linea nemica")
 func _foe_name()->String:
-	return "tedesco" if String(sc.def.kit).begins_with("de") else "francese"
+	return {"uk":"britannico","fr":"francese"}.get(sc.def.kit,"tedesco")
+func _foes()->String:
+	return {"uk":"britannici","fr":"francesi"}.get(sc.def.kit,"tedeschi")
+# uomini gia' appostati nella linea da assalire, piu' una riserva nei ricoveri
+func _man(k:float)->void:
+	res=maxf(8,Q.def*.7)
+	for i in int(Q.def*k): _spawn_def(null,false,tgt)
 # trincea svuotata: si passa alla difesa
 func _taken()->void:
-	if tgt==-3:
+	if tgt==last():
 		_finish(true)
 		return
 	var n:=int(Q.att)
 	waves=[int(n*.36),int(n*.43),int(n*.50)]
-	_begin("def",1,-3,-2,52)
-	ui.sub("Trincea presa. I tedeschi torneranno a riprendersela.",true)
-	ui.hint("Rifornisciti nei depositi, gira le mitragliatrici catturate, copri la seconda linea.",12)
+	_begin("def",1,rear(),keep(),52)
+	ui.sub("Trincea presa. I %s torneranno a riprendersela."%_foes(),true)
+	ui.hint("Rifornisciti nei depositi, gira le mitragliatrici catturate, copri %s."%("la seconda linea" if keep()==-2 else "la trincea conquistata"),12)
 func _held()->void:
-	if tgt==-2:
-		_begin("att",0,-2,-3,34)
+	if tgt==keep():
+		_begin("att",0,keep(),last(),34)
+		_man(.6)
 		ui.sub("Contrattacco respinto. Si va avanti!",true)
-		ui.hint("La terza linea tedesca è a cinquanta metri. Preparati a uscire.",10)
+		ui.hint("La terza linea è a cinquanta metri. Preparati a uscire." if last()==-3 else "Ripiegano nella seconda linea, qui dietro. Preparati a riprenderla.",10)
 	else:
 		_begin("att",0,1,-1,34)
-		res=10
+		_man(.7)
 		ui.sub("Avete tenuto. Si riparte all’assalto.",true)
 		ui.hint("Torna nella tua prima linea e attendi il fischio.",10)
 func _fallen()->void:
-	if tgt==-2:
+	if tgt==keep():
 		var n:=int(Q.att)
 		# chi e' gia' dentro fa parte della prima ondata
 		waves=[maxi(3,int(n*.55)-count(1)),int(n*.46),int(n*.56)]
@@ -2999,6 +3045,10 @@ func _unflip()->void:
 			aim_mg(m)
 func _spawn_wave()->void:
 	var x:=rnd(-52,52)
+	# mai addosso al giocatore che si e' spinto oltre la linea
+	for i in 12:
+		if Vector2(x-pl.x,w.tc(x,own)-pl.z).length()>26: break
+		x=rnd(-60,60)
 	var s:=_mk(1,x,w.tc(x,own)+rnd(-.3,.3),0)
 	s.brave=randf()
 	_start(s,maxf(0,t-zero)+rnd(.5,7))
@@ -3010,7 +3060,7 @@ func _spawn_wave()->void:
 		_flamer(s)
 # tenuta della trincea durante il contrattacco
 func _defend(dt:float)->void:
-	var name2:="la seconda linea tedesca" if tgt==-2 else "la tua trincea"
+	var name2:String={-2:"la seconda linea",-1:"la trincea conquistata"}.get(tgt,"la tua trincea")
 	if t<zero:
 		var far:=absf(pl.z-w.tc(pl.x,tgt))
 		obj=["Prepara la difesa","Contrattacco fra %d s"%ceili(zero-t)+(". Raggiungi %s, a %d m"%[name2,roundi(far)] if far>6 else "")]
@@ -3042,7 +3092,7 @@ func _defend(dt:float)->void:
 		snd.play("whistle",Vector3(rnd(-30,30),w.h(0,w.tc(0,own))+2,w.tc(0,own)),1.3,.86,40)
 		snd.play("warcry",Vector3(rnd(-25,25),w.h(0,w.tc(0,own))+2,w.tc(0,own)),1.3,.92,42)
 		ui.sub(["Arrivano!","Un’altra ondata!","Ultima ondata, tenete!"][mini(wave-1,2)],true)
-	obj=["Respingi il contrattacco" if tgt==-2 else "Difendi la tua trincea","Ondata %d di %d, restano %d nemici. Trincea tenuta al %d%%"%[wave,waves.size(),left,roundi(grip*100)]]
+	obj=["Respingi il contrattacco" if tgt==keep() else "Difendi la tua trincea","Ondata %d di %d, restano %d nemici. Trincea tenuta al %d%%"%[wave,waves.size(),left,roundi(grip*100)]]
 	if inv>0 and grip<.5 and randf()<dt*.12:
 		ui.sub("Sono dentro! Ricacciateli!")
 	if grip<=0 and (dfd<1.0 or inv>=3 and dfd<2.0):
