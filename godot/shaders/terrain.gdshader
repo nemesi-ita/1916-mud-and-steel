@@ -19,6 +19,7 @@ uniform float chalk=0.0;uniform float grass=0.0;uniform float snow=0.0;uniform f
 uniform vec2 size=vec2(200.0,400.0);uniform sampler2D pit : filter_linear, repeat_disable, hint_default_black;
 // 0 = come prima (bassa e media), 1 = rilievo, orme, fango lucido, sponde
 uniform int det=0;
+uniform sampler2D rum : filter_linear, repeat_disable; // rumori gia' calcolati: vedi rumore.gdshader
 uniform sampler2D wlev : filter_linear, repeat_disable; // quota dell'acqua vicina, quanto pesa
 varying vec3 wp;
 float h2(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*7.13+p.y*3.7);}
@@ -44,7 +45,7 @@ void fragment(){
 	vec2 p=wp.xz;float e=.22;float hc=H(p);vec3 N=normalize(vec3(H(p-vec2(e,0))-H(p+vec2(e,0)),2.0*e,H(p-vec2(0,e))-H(p+vec2(0,e))));
 	float rr=1.9;float low=hc-(H(p+vec2(rr,0))+H(p-vec2(rr,0))+H(p+vec2(0,rr))+H(p-vec2(0,rr)))*.25;float low2=hc-(H(p+vec2(.5,.5))+H(p-vec2(.5,.5))+H(p+vec2(.5,-.5))+H(p+vec2(-.5,.5)))*.25;
 	float dst=length(VERTEX),fr=smoothstep(6.0,45.0,dst);vec2 uv=p*.40,uv2=mat2(vec2(.8,-.6),vec2(.6,.8))*p*.127;
-	vec4 sp=texture(splat,vec2(p.x/size.x+.5,p.y/size.y+.5));float slope=1.0-N.y,big=f2(p*.09),med=f2(p*.7+5.0),fin=n2(p*5.0);
+	vec4 sp=texture(splat,vec2(p.x/size.x+.5,p.y/size.y+.5)),nz=textureLod(rum,p/size+.5,0.0);float slope=1.0-N.y,big=nz.r,med=nz.g;
 	vec2 pd=p;float cav=1.0;
 	if(det>0&&dst<8.0&&slope<.4){
 		// parallasse: la vista scende fra le zolle fino a due centimetri e mezzo
@@ -53,10 +54,10 @@ void fragment(){
 		if(h1>=z&&z<1.0){float o=z+1.0/7.0-ph,u=h1-z;pd-=st*(u/max(u+o,1e-3));}
 		cav=mix(1.0,smoothstep(-.15,.75,textureGrad(ma,pd*.40,dx,dy).b),k0*.75);uv=pd*.40;uv2=mat2(vec2(.8,-.6),vec2(.6,.8))*pd*.127;
 	}
-	float two=.30+.45*fr;if(det>0)two=smoothstep(-.22,.22,(n2(p*.33+13.0)-.62+.30*fr)+(texture(ma,uv2).b-texture(ma,uv).b)*.45);
+	float two=.30+.45*fr;if(det>0)two=smoothstep(-.22,.22,(nz.a-.62+.30*fr)+(texture(ma,uv2).b-texture(ma,uv).b)*.45);
 	vec3 a=mix(texture(ta,uv).rgb,texture(ta,uv2).rgb,two);vec3 t=mix(un(texture(na,uv).xyz),un(texture(na,uv2).xyz),det>0?two:.3);vec3 m=texture(ma,uv).rgb;if(det>0)m=mix(m,texture(ma,uv2).rgb,two);float r=m.r,ao=m.g,hgt=m.b;
 	// zone sassose: rompono la ripetizione del fango
-	float pb=smoothstep(.50,.60,f2(p*.16+41.0)+(texture(mc3,p*.55).b-hgt)*.22+(det>0?smoothstep(.08,.45,sp.r)*smoothstep(-.02,.22,low+low2)*.22:0.0))*.9;if(pb>.01){a=mix(a,texture(tc,p*.55).rgb*vec3(.80,.72,.62),pb);t=mix(t,un(texture(nc,p*.55).xyz),pb);vec3 m2=texture(mc3,p*.55).rgb;r=mix(r,m2.r,pb);ao=mix(ao,m2.g,pb);}
+	float pb=smoothstep(.50,.60,nz.b+(texture(mc3,p*.55).b-hgt)*.22+(det>0?smoothstep(.08,.45,sp.r)*smoothstep(-.02,.22,low+low2)*.22:0.0))*.9;if(pb>.01){a=mix(a,texture(tc,p*.55).rgb*vec3(.80,.72,.62),pb);t=mix(t,un(texture(nc,p*.55).xyz),pb);vec3 m2=texture(mc3,p*.55).rgb;r=mix(r,m2.r,pb);ao=mix(ao,m2.g,pb);}
 	// grana fine vicino all'occhio
 	if(dst<9.0){float k1=smoothstep(9.0,2.0,dst);t.xy+=(texture(na,p*2.3).xy-.5)*.9*k1;a*=mix(1.0,.72+.56*texture(ma,p*2.3).b,k1*.7);}
 	if(det>0)a*=.74+.52*texture(ma,p*.019).b;
@@ -83,11 +84,12 @@ void fragment(){
 	}
 	// sangue
 	// impregna la terra scurendola, si raccoglie nelle cavita' della grana, ai bordi si rompe in macchie
-	float bn=n2(p*2.3+9.0)*.45+n2(p*6.1)*.33+n2(p*15.0)*.22;float bg=sp.g*(.45+1.15*bn);
+	float bd=0.0,bp2=0.0;
+	if(sp.g>.002){float bn=n2(p*2.3+9.0)*.45+n2(p*6.1)*.33+n2(p*15.0)*.22;float bg=sp.g*(.45+1.15*bn);
 	// sulle pareti la macchia vista dall'alto si stirerebbe a strisce: restano schizzi, piu' fitti in basso
-	if(wl>.01){vec2 q=vec2(p.x+p.y,wp.y);float ws=smoothstep(.56,.74,n2(q*5.0)*.55+n2(q*vec2(17.0,8.0))*.45);bg*=mix(1.0,ws*.8,wl);}float bd=smoothstep(.30,.72,bg+(.5-hgt)*.45*step(.02,sp.g));vec3 bc=mix(vec3(.074,.0055,.0035),vec3(.018,.0025,.002),smoothstep(.30,.80,bn));a*=mix(vec3(1.0),vec3(.42,.15,.105),smoothstep(.10,.42,bg));a=mix(a,bc*(.6+.6*m.r),bd*.92);r=mix(r,mix(.34,.72,fin),bd*.9);
+	if(wl>.01){vec2 q=vec2(p.x+p.y,wp.y);float ws=smoothstep(.56,.74,n2(q*5.0)*.55+n2(q*vec2(17.0,8.0))*.45);bg*=mix(1.0,ws*.8,wl);}bd=smoothstep(.30,.72,bg+(.5-hgt)*.45*step(.02,sp.g));vec3 bc=mix(vec3(.074,.0055,.0035),vec3(.018,.0025,.002),smoothstep(.30,.80,bn));a*=mix(vec3(1.0),vec3(.42,.15,.105),smoothstep(.10,.42,bg));a=mix(a,bc*(.6+.6*m.r),bd*.92);r=mix(r,mix(.34,.72,n2(p*5.0)),bd*.9);
 	// pozza di sangue: liscia, riflette; attorno resta impregnato e opaco
-	float bp2=det>0?smoothstep(.80,.97,sp.g+(.5-hgt)*.18)*smoothstep(.09,.03,slope):0.0;if(bp2>0.0){a=mix(a,vec3(.046,.0030,.0021)*(.55+.9*bn),bp2);r=mix(r,.30,bp2);t=mix(t,vec3(0.0,0.0,1.0),bp2*.9);cav=mix(cav,1.0,bp2);ao=mix(ao,1.0,bp2);}
+	bp2=det>0?smoothstep(.80,.97,sp.g+(.5-hgt)*.18)*smoothstep(.09,.03,slope):0.0;if(bp2>0.0){a=mix(a,vec3(.046,.0030,.0021)*(.55+.9*bn),bp2);r=mix(r,.30,bp2);t=mix(t,vec3(0.0,0.0,1.0),bp2*.9);cav=mix(cav,1.0,bp2);ao=mix(ao,1.0,bp2);}}
 	if(pud>0.0){vec3 mc=mix(vec3(.050,.038,.024),ch*.22,chalk*.6);mc*=det>0?.55:1.0;a=mix(a,mc+sp.g*vec3(.040,.0,.0),pud);r=mix(r,.03,pud);vec2 rp=vec2(n2(p*9.0+TIME*.6)-.5,n2(p*9.0+7.0-TIME*.5)-.5)*.05;if(rain>0.0){vec2 c=floor(p*5.0);float ph=fract(TIME*1.3+h2(c)*7.0);vec2 q=fract(p*5.0)-.5+(vec2(h2(c+3.0),h2(c+9.0))-.5)*.5;float d=length(q);rp+=normalize(q+1e-4)*sin((d-ph*.5)*60.0)*smoothstep(.07,.0,abs(d-ph*.5))*(1.0-ph)*.35*rain;}t=mix(t,vec3(rp,1.0),pud);N=normalize(mix(N,vec3(0,1,0),pud*.9));ao=mix(ao,1.0,pud);}
 	a*=mix(.62,1.0,smoothstep(-1.7,-.15,low));
 	vec3 T=normalize(cross(vec3(0,0,-1),N)+vec3(1e-4,0,0)),B=cross(N,T);vec3 q=normalize(T*t.x*1.25+B*t.y*1.25+N*t.z);

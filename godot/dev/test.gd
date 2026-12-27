@@ -1140,6 +1140,97 @@ func offp(v):
 	g.cam.fov=60
 # ---------------- banco per la grafica: inquadrature ripetibili e misure
 func rng(v): seed(int(v[0]))
+func scorri(v):
+	# foto con la camera in corsa di lato, e vento forte: qui si vedono le scie. v0 nome, v1 metri al secondo
+	var g=m.g
+	var c=g.cam
+	var p0=c.position
+	for i in 3:
+		var t=Time.get_ticks_msec()
+		var d=0.0
+		while d<1.0:
+			await get_tree().process_frame
+			d=(Time.get_ticks_msec()-t)/1000.0
+			c.position=p0+c.global_basis.x*d*float(v[1])
+		if i==2: await shot(v[0])
+	c.position=p0
+func sole(v):
+	# verso il sole: quanta immagine e' bianca bruciata. v0 prefisso, poi coppie ginocchio/tetto ("-" = come nel gioco)
+	var g=m.g
+	var p=g.pl
+	p.set_process(false)
+	p.set_physics_process(false)
+	p.vm.visible=false
+	g.cam.position=Vector3(0,g.w.h(0,40)+1.7,40)
+	var d:Vector3=g.env.d
+	g.cam.fov=72
+	# il bagliore del panorama si cerca guardando attorno: puo' non stare dalla parte della luce
+	var mg=-1.0
+	var ag=0.0
+	for i in 24:
+		var an=i*TAU/24
+		g.cam.look_at(g.cam.position+Vector3(sin(an),.16,-cos(an)).normalized())
+		await w(.12)
+		var q0:Image=get_viewport().get_texture().get_image()
+		q0.resize(16,9,Image.INTERPOLATE_TRILINEAR)
+		var l=0.0
+		for y in 4: for x in range(5,11): l+=q0.get_pixel(x,y).get_luminance()
+		if l>mg:
+			mg=l
+			ag=an
+	print("SOLE bagliore a %.0f gradi, luce a %.0f gradi"%[rad_to_deg(ag),fposmod(rad_to_deg(atan2(d.x,-d.z)),360)])
+	g.cam.look_at(g.cam.position+Vector3(sin(ag),.16,-cos(ag)).normalized())
+	print("SOLE direzione %s alt %.0f gradi, esposizione %.2f sole %.2f"%[d,rad_to_deg(asin(d.y)),g.env.exp,g.env.sun.light_energy])
+	for i in v.size():
+		if i==0: continue
+		if v[i]!="-":
+			var q=v[i].split("/")
+			g.env.cielo.set_shader_parameter("ginocchio",float(q[0]))
+			g.env.cielo.set_shader_parameter("tetto",float(q[1]))
+			if q.size()>2: g.env.env.volumetric_fog_density*=float(q[2])
+			if q.size()>3: g.env.env.fog_sun_scatter*=float(q[3])
+		await w(1.0)
+		await shot(v[0]+str(i))
+		var im:Image=get_viewport().get_texture().get_image()
+		im.resize(320,180,Image.INTERPOLATE_TRILINEAR)
+		var b=0
+		var s2=0.0
+		for y in 180: for x in 320:
+			var l=im.get_pixel(x,y).get_luminance()
+			s2+=l
+			if l>.93: b+=1
+		print("SOLE %s bruciato %.1f%% luce media %.3f"%[v[i],b/576.0,s2/57600.0])
+func cielo(v):
+	# solo per prova: gira il panorama di v0 gradi
+	m.g.env.env.sky_rotation.y+=deg_to_rad(float(v[0]))
+	await w(.6)
+func girato(v):
+	# stessa scena congelata con il cielo di prima (sfasato di mezzo giro) e quello del gioco: assalto, e di fronte alla luce per vedere le ombre
+	var g=m.g
+	var e:Environment=g.env.env
+	var d:Vector3=g.env.d
+	await view(["10","45","1.7","3.14","-.02","66"])
+	for q in [[4.0,22.0],[13.0,30.0],[8.5,42.0],[17.0,55.0]]:
+		var s=g._mk(1,q[0],45.0-q[1],0)
+		s.b.position=Vector3(s.x,g.w.h(s.x,s.z),s.z)
+		s.b.play("aim",0)
+		s.b.ap.advance(.3)
+		g.sol.erase(s)
+	await w(1.2)
+	var r0:Vector3=e.sky_rotation
+	for i in 2:
+		if i==1:
+			await view(["-14","42","1.75",str(-atan2(d.x,-d.z)-PI),"-.06","66"])
+			mates([])
+			await w(1.2)
+		Engine.time_scale=.0001
+		e.sky_rotation=r0+Vector3(0,PI,0)
+		await w(1.6)
+		await shot("%s_%s_prima"%[v[0],["assalto","ombre"][i]])
+		e.sky_rotation=r0
+		await w(1.6)
+		await shot("%s_%s_dopo"%[v[0],["assalto","ombre"][i]])
+		Engine.time_scale=1.0
 func still(v):
 	# scena immobile e ripetibile: niente artiglieria, nemici fermi, nessuna interfaccia
 	var g=m.g
@@ -1236,9 +1327,9 @@ func out3(v):
 		await till([t if t<1 else t-.4])
 		await shot(v[1]+str(int(t*10)))
 	print("vivo %s in fin di vita %s da fuori %s camera a %.1f m"%[p.alive,p.dy!=null,p.outside(),g.cam.global_position.distance_to(p.body.b.bone(2).origin) if p.body!=null else -1.0])
-func gpu(n:int)->float:
+func gpu(n:int,prima:=24)->float:
 	var r=get_viewport().get_viewport_rid()
-	for i in 24: await get_tree().process_frame
+	for i in prima: await get_tree().process_frame
 	var s=0.0
 	for i in n:
 		await get_tree().process_frame
@@ -1317,6 +1408,310 @@ func sw(v):
 		var a=await gpu(50)
 		q[1].call(true)
 		print("COSTO %s %s %.2f ms"%[v[0],q[0],b0-a])
+func varianti(v):
+	# tempo del fotogramma con lo shader del terreno modificato al volo, sempre a confronto con quello vero
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps=0
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(),true)
+	var t:ShaderMaterial=m.g.w.tmat
+	var o:Shader=t.shader
+	var L:=[
+		["senza_aniso_m",[["uniform sampler2D ma : repeat_enable, filter_linear_mipmap_anisotropic","uniform sampler2D ma : repeat_enable, filter_linear_mipmap"],["mb : repeat_enable, filter_linear_mipmap_anisotropic","mb : repeat_enable, filter_linear_mipmap"],["mw : repeat_enable, filter_linear_mipmap_anisotropic","mw : repeat_enable, filter_linear_mipmap"],["mc3 : repeat_enable, filter_linear_mipmap_anisotropic","mc3 : repeat_enable, filter_linear_mipmap"]]],
+		["senza_aniso",[["filter_linear_mipmap_anisotropic","filter_linear_mipmap"]]],
+		["senza_parallasse",[["dst<8.0&&slope<.4","dst<0.0"]]],
+		["senza_orme",[["dst<11.0&&slope<.12","dst<0.0"]]],
+		["senza_grana",[["if(dst<9.0)","if(dst<0.0)"]]],
+		["senza_pareti",[["if(wl>.01){vec3 an","if(wl>9.0){vec3 an"]]],
+		["senza_sassi",[["if(pb>.01)","if(pb>9.0)"]]],
+		["burley_lambert",[["cull_back, diffuse_burley","cull_back"]]]]
+	for q in L:
+		var s:=Shader.new()
+		s.code=o.code
+		for r in q[1]: s.code=s.code.replace(r[0],r[1])
+		var a:=0.0
+		var b:=0.0
+		for k in 2:
+			t.shader=s
+			await w(3.0 if k==0 else .1) # finche' compila Godot usa uno shader generico, piu' lento
+			a+=await gpu(40)
+			t.shader=o
+			await w(.1)
+			b+=await gpu(40)
+		print("VARIANTE %s %.2f contro %.2f: %+.2f ms"%[q[0],a/2,b/2,(a-b)/2])
+func lampada(v):
+	# chi c'e' attorno alla lampada accesa: modelli, triangoli, ombre
+	var g=m.g
+	print("PESI lampada %s a %s maschera %x dentro %.2f"%[g.lamp.visible,g.lamp.position,g.lamp.shadow_caster_mask,g.env["in"]])
+	var D={}
+	for q in g.find_children("*","MeshInstance3D",true,false):
+		if q.global_position.distance_to(g.lamp.global_position)>8.5 or not q.is_visible_in_tree() or q.mesh==null or q.cast_shadow==0: continue
+		var t=0
+		for i in q.mesh.get_surface_count(): t+=q.mesh.surface_get_array_index_len(i)/3 if q.mesh is ArrayMesh else 0
+		var k="%s strato %d fino %d"%[q.mesh.resource_path.get_file() if q.mesh.resource_path!="" else q.name,q.layers,q.visibility_range_end]
+		if not D.has(k): D[k]=[0,t]
+		D[k][0]+=1
+	for k in D: print("PESI ",k," x",D[k][0]," tri ",D[k][1])
+func _imposta()->Dictionary:
+	var vp=get_viewport()
+	var g=m.g
+	var e:Environment=g.env.env
+	var s:DirectionalLight3D=g.env.sun
+	var sc0=vp.scaling_3d_scale
+	var fd=s.directional_shadow_max_distance
+	var an=vp.anisotropic_filtering_level
+	var at=vp.positional_shadow_atlas_size
+	var ad=s.light_angular_distance
+	var st=e.ssr_max_steps
+	return {
+		"aniso4":func(on): vp.anisotropic_filtering_level=2 if on else an,
+		"atlante2048":func(on): vp.positional_shadow_atlas_size=2048 if on else at,
+		"candela_parab":func(on): g.lamp.omni_shadow_mode=0 if on else 1,
+		"candela_senza_ombra":func(on): g.lamp.shadow_enabled=not on,
+		"scala80":func(on): vp.scaling_3d_scale=.80 if on else sc0,
+		"scala77":func(on): vp.scaling_3d_scale=.77 if on else sc0,
+		"scala72":func(on): vp.scaling_3d_scale=.72 if on else sc0,
+		"ssil_no":func(on): e.ssil_enabled=not on and g.qi>2,
+		"ssr_no":func(on): e.ssr_enabled=not on,
+		"ssr_12":func(on): e.ssr_max_steps=12 if on else st,
+		"sscs_no":func(on): s.shadow_contact_shadows_allow=not on,
+		"sfuma_no":func(on): s.directional_shadow_blend_splits=not on,
+		"pcss_no":func(on): s.light_angular_distance=0.0 if on else ad,
+		"filtro_basso":func(on): RenderingServer.directional_soft_shadow_filter_set_quality(1 if on else 2),
+		"dof_no":func(on): e.glow_enabled=not on,
+		"finale_no":func(on): m.post.visible=not on}
+func impo(v):
+	# impostazioni alternate a quella vera nella stessa sessione: v0 etichetta, poi i nomi da provare (nessuno = tutte)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps=0
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(),true)
+	var T=_imposta()
+	for k in T:
+		if v.size()>1 and not k in v.slice(1): continue
+		var a:=0.0
+		var b:=0.0
+		for i in 2:
+			T[k].call(true)
+			await w(1.0 if i==0 else .05)
+			a+=await gpu(20,10)
+			T[k].call(false)
+			await w(.05)
+			b+=await gpu(20,10)
+		print("IMPO %s %s %.2f contro %.2f: %+.2f ms"%[v[0],k,a/2,b/2,(a-b)/2])
+func abfoto(v):
+	# stessa scena congelata con e senza ogni impostazione: v0 prefisso, poi i nomi
+	var T=_imposta()
+	m.g.t=round(m.g.t)
+	Engine.time_scale=0.0001
+	await w(1.2)
+	await shot(v[0]+"_rif")
+	await w(.6)
+	await shot(v[0]+"_rif2") # quanto cambia da solo
+	for k in v.slice(1):
+		T[k].call(true)
+		await w(1.3)
+		await shot(v[0]+"_"+k)
+		T[k].call(false)
+		await w(.4)
+	Engine.time_scale=1.0
+func candele(v):
+	# da punti a caso delle trincee: quante volte la candela resta accesa, e se spegnerla cambia l'immagine. v0 prefisso
+	var g=m.g
+	var on=0
+	var n=0
+	var worst=0.0
+	for i in int(v[1]):
+		var q=g.w.lamps[randi()%g.w.lamps.size()]
+		var x=q.x+randf_range(-20,20)
+		var k=1
+		var bd=1e9
+		for l in [-3,-2,-1,1,2,3]:
+			if g.w.tr.has(l) and absf(g.w.tc(x,l)-q.z)<bd:
+				bd=absf(g.w.tc(x,l)-q.z)
+				k=l
+		var z=g.w.tc(x,k)
+		if bd>12 or absf(x)>95: continue
+		g.pl.x=x
+		g.pl.z=z
+		g.cam.position=Vector3(x,g.w.h(x,z)+1.62,z)
+		g.cam.look_at(Vector3(q.x,g.cam.position.y-.2,q.z))
+		g.cam.fov=75
+		await w(1.0)
+		var c0=g.lamp.visible
+		var dq=Vector2(q.x-x,q.z-z).length()
+		if g.env["in"]<=0 and dq<26 and (not c0 or dq>12 and g.lamp.position.distance_to(q)<.1):
+			Engine.time_scale=0.0001
+			await w(.5)
+			var a=get_viewport().get_texture().get_image()
+			var a1=a.duplicate()
+			await w(.2)
+			var r=get_viewport().get_texture().get_image()
+			g.lt=9.0
+			g.lumev=true
+			g.lume=1.0
+			g.lamp.position=q
+			g.lamp.visible=true
+			await w(.05)
+			g.lamp.light_energy=2.4
+			await w(.7)
+			var b=get_viewport().get_texture().get_image()
+			var b1=b.duplicate()
+			for im in [a,b,r]: im.resize(96,54,Image.INTERPOLATE_TRILINEAR)
+			var mx=0.0
+			var fo=0.0
+			for yy in 54: for xx in 96:
+				mx=maxf(mx,absf(b.get_pixel(xx,yy).get_luminance()-a.get_pixel(xx,yy).get_luminance()))
+				fo=maxf(fo,absf(r.get_pixel(xx,yy).get_luminance()-a.get_pixel(xx,yy).get_luminance()))
+			if mx>worst:
+				worst=mx
+				a1.save_jpg(out+v[0]+"_senza.jpg",.93)
+				b1.save_jpg(out+v[0]+"_con.jpg",.93)
+			print("CANDELA %s a %.1f m, differenza %.3f, fondo %.3f in %.1f %.1f"%["sfumata" if c0 else "spenta",dq,mx,fo,x,z])
+			Engine.time_scale=1.0
+			g.lt=0.0
+		elif c0: on+=1
+		n+=1
+	print("CANDELE prove %d accese %d differenza peggiore %.3f"%[n,on,worst])
+func mucchi(v):
+	# da lanciare con par: durante bot. Gruppi di vivi appiccicati e fermi da piu' di otto secondi in trincea: chi sono
+	var R:={}
+	var C:={}
+	var es:=[]
+	var fine:float=m.g.t+float(v[0])
+	var u:float=m.g.t
+	var n:=0
+	while m.g!=null and m.g.t<fine and m.g.over==0:
+		await get_tree().physics_frame
+		var g=m.g
+		if g.t-u<1.0: continue
+		u=g.t
+		for s in g.sol:
+			var id:=(s as Object).get_instance_id()
+			if not R.has(id) or Vector2(R[id][0]-s.x,R[id][1]-s.z).length()>.6: R[id]=[s.x,s.z,g.t,false]
+		for s in g.sol:
+			n+=1
+			if g.w.in_trench(s.x,s.z)==0: continue
+			var r:Array=R[(s as Object).get_instance_id()]
+			if g.t-r[2]<8.0: continue
+			var vic:=[]
+			for q in g.sol: if q!=s and q.team==s.team and Vector2(q.x-s.x,q.z-s.z).length()<.75 and absf(q.y-s.y)<1.0 and g.t-R[(q as Object).get_instance_id()][2]>8.0: vic.append(q)
+			if vic.is_empty(): continue
+			var k:="%s%s giu%d arma%s | accanto %s"%[s.st," medico" if s.med else "",int(s.down>0),"mg" if s.mg!=null else ("cn" if s.cn!=null else "-"),vic[0].st+(" medico" if vic[0].med else "")]
+			C[k]=C.get(k,0)+1
+			if not r[3] and vic.size()>1:
+				r[3]=true
+				es.append("t %.0f %d insieme a %.1f %.1f: %s meta %s | %s meta %s"%[g.t-g.zero,vic.size()+1,s.x,s.z,s.st,s.get_meta_list(),vic.map(func(q):return q.st),vic[0].get_meta_list()])
+	var K:=C.keys()
+	K.sort_custom(func(a,b):return C[a]>C[b])
+	print("MUCCHI secondi-uomo %d su %d"%[C.values().reduce(func(a,b):return a+b,0),n])
+	for k in K.slice(0,10): print("MUCCHI   ",k," x",C[k])
+	for e in es.slice(0,10): print("MUCCHI      ",e)
+var tracce:=0
+func _traccia(s)->void:
+	# trenta passi di chi non avanza: dove va e quale nodo insegue
+	var g=m.g
+	var W=g.w
+	var o:=""
+	for i in 26:
+		for q in 4: await get_tree().physics_frame
+		var a:int=W.node(s.x,s.z)
+		o+="\n TRACCIA   %.3f %.3f y %.2f dir %.2f %.2f v %.1f sp %.2f nodo %d (%.1f %.1f) stuck %.2f vault %.2f rm %d"%[s.x,s.z,s.y,s.dx,s.dz,s.tsp,s.sp,a,W.nodes[a].x if a>=0 else 0.0,W.nodes[a].z if a>=0 else 0.0,s.stuck,s.vault,s.rm]
+	print(" TRACCIA %s med %s meta %s lad %s slot %.1f ln %d hole %s"%[s.st,s.med,s.get_meta_list(),s.lad,s.slot,s.ln,s.hole],o)
+func impigliati(v):
+	# da lanciare con par: durante bot. Chi vuole camminare ma in tre secondi non avanza, dove e perche'
+	var R:={}
+	var C:={}
+	var es:=[]
+	var tot:=0.0
+	var blo:=0.0
+	var mucchi:=0
+	var camp:=0
+	var u:float=m.g.t
+	var fine:float=m.g.t+float(v[0])
+	while m.g!=null and m.g.t<fine and m.g.over==0:
+		await get_tree().physics_frame
+		var g=m.g
+		var dt:float=g.t-u
+		if dt<.1: continue
+		u=g.t
+		for s in g.sol:
+			if s.down>0 or s.st in ["climb","resa","pris"] or not s.b.visible: continue
+			var id:=(s as Object).get_instance_id()
+			if not R.has(id): R[id]=[g.t,s.x,s.z,0.0,0]
+			var r:Array=R[id]
+			if s.tsp>.3 and s.gu<=0 and s.burn<=0: r[3]+=s.tsp*dt
+			if g.t-r[0]<3.0: continue
+			tot+=3.0
+			var d:=Vector2(s.x-r[1],s.z-r[2]).length()
+			if r[3]>1.8 and d<.45:
+				blo+=3.0
+				r[4]+=1
+				var W=g.w
+				var av:float=W.gy(s.x+s.dx*.35,s.z+s.dz*.35,s.y+.25)-s.y
+				var sc:=0
+				for i in 8: if W.gy(s.x+cos(i*TAU/8)*.34,s.z+sin(i*TAU/8)*.34,s.y+.25)-s.y>.75: sc+=1
+				var k:="%s fosso%d rm%d %s %s"%[s.st,int(W.in_trench(s.x,s.z)>0),signi(s.rm),"parete" if av>.8 else ("gradino" if av>.35 else "libero"),"stretto" if sc>=3 else "largo"]
+				C[k]=C.get(k,0)+1
+				if r[4]==3 and tracce<3: tracce+=1;_traccia(s)
+				if r[4] in [3,8,20]: es.append("%s da %d s a %.1f %.1f y %.2f suolo %.2f avanti %.2f lati %d dir %.1f %.1f v %.2f stuck %.1f nodo %d ln %d med %s"%[k,r[4]*3,s.x,s.z,s.y,W.h(s.x,s.z),av,sc,s.dx,s.dz,s.tsp,s.stuck,W.node(s.x,s.z),s.ln,s.med])
+			else: r[4]=0
+			r[0]=g.t;r[1]=s.x;r[2]=s.z;r[3]=0.0
+		# mucchi: due vivi in piedi dentro lo stesso mezzo metro
+		if randf()<.1:
+			for i in g.sol.size():
+				camp+=1
+				for j in i:
+					var a=g.sol[i]
+					var b=g.sol[j]
+					if absf(a.x-b.x)<.4 and absf(a.z-b.z)<.4 and absf(a.y-b.y)<1 and a.down<=0 and b.down<=0:
+						mucchi+=1
+						break
+	print("IMPIGLIATI %.0f s su %.0f (%.2f%%), sovrapposti %.2f%%"%[blo,tot,100*blo/maxf(1,tot),100.0*mucchi/maxf(1,camp)])
+	var K:=C.keys()
+	K.sort_custom(func(a,b):return C[a]>C[b])
+	for k in K.slice(0,9): print("IMPIGLIATI   %s x%d"%[k,C[k]])
+	for e in es.slice(0,14): print("IMPIGLIATI     ",e)
+func passi(v):
+	# quanto pesa ogni gruppo di oggetti in ciascun passaggio del motore: serve PROFILO=1 (vedi tools/godot/passi.sh)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps=0
+	var g=m.g
+	var vp=get_viewport()
+	var e:Environment=g.env.env
+	var kinds={}
+	for c in g.w.get_children():
+		if c is MultiMeshInstance3D and c.material_override is ShaderMaterial:
+			var k=c.material_override.get_meta("kind",-1)
+			var nm="oggetti%d"%k if k>=0 else "mm_"+c.material_override.shader.resource_path.get_file().get_basename()
+			if not kinds.has(nm): kinds[nm]=[]
+			kinds[nm].append(c)
+	var ter=g.w.get_children().filter(func(c):return c is MeshInstance3D and c.material_override==g.w.tmat)
+	var T={"completo":[]}
+	for i in g.w.carpets.size(): T["tappeto%d"%i]=[g.w.carpets[i]]
+	for k in kinds: T[k]=kinds[k]
+	T["terreno"]=ter
+	T["soldati"]=g.sol.map(func(q):return q.b)
+	T["corpi"]=g.rag.map(func(q):return q.b if q is Dictionary or "b" in q else q)
+	T["orizzonte"]=[g.oz]
+	T["lampada"]=[g.lamp]
+	T["mondo"]=g.w.get_children()
+	T["mondo_meno_terreno"]=g.w.get_children().filter(func(c):return not c in ter)
+	T["mesh"]=g.w.get_children().filter(func(c):return c is MeshInstance3D and not c in ter)
+	T["mm_std"]=g.w.get_children().filter(func(c):return c is MultiMeshInstance3D and not c.material_override is ShaderMaterial)
+	T["sonde"]=g.find_children("*","ReflectionProbe",true,false)
+	T["decal"]=g.find_children("*","Decal",true,false)
+	T["luci"]=g.find_children("*","OmniLight3D",true,false)
+	T["foschia"]=[g.mist] if g.mist else []
+	T["completo2"]=[]
+	var solo=v.slice(1)
+	for k in T:
+		if solo.size()>0 and not k in solo: continue
+		var A=T[k].filter(func(c):return c is Node3D and c.visible)
+		for c in A: c.visible=false
+		var pr=Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
+		for i in 6: await get_tree().process_frame
+		print("PASSO %s primitive %d disegni %d nodi %d"%[k,Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),A.size()])
+		await w(2.25)
+		for c in A: c.visible=true
 func fire2(v):
 	# lanciafiamme del giocatore e pozze di fuoco
 	var p=m.g.pl
@@ -4609,6 +5004,7 @@ func sorveglia(_v):
 				if f[2]==25.0:
 					var k:="%s med%s mg%s job%s supp%.0f"%[s.st,s.med,s.mg!=null,s.has_meta("job"),s.supp]
 					sorv.fermi[k]=sorv.fermi.get(k,0)+1
+					print("SORVF t %.0f a %.1f %.1f y %.2f suolo %.2f fosso %d rm %d tsp %.2f dir %.2f %.2f avN %d via %s buca %s cov %.1f ht %.1f stuck %.1f tetto %d meta %s fino a linea %.1f"%[g.t-g.zero,s.x,s.z,s.y,g.w.h(s.x,s.z),g.w.in_trench(s.x,s.z),s.rm,s.tsp,s.dx,s.dz,s.avN,s.via,s.hole,s.cov,s.ht,s.stuck,g.w.rfi(s.x,s.z),s.get_meta_list(),g.todo(s)])
 		for c in g.fx.cas:
 			if c!=null and c.n>3 and c.p.y-g.w.hs(c.p.x,c.p.z,c.p.y+.12)>.08: sorv.cas+=1
 func sorvf(_v): print("SORV ",sorv)

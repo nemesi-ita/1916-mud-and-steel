@@ -8,7 +8,7 @@ const C:={
 	"somme_de":{"sky":"tramonto","u":.6047,"ex":.90,"sun":1.65,"amb":.70,"bg":.86,"neb":.42,"aer":.90,"vol":.50,"sunC":"#ffb67c","fog":"#857a7e","con":1.13,"lift":Vector3(-.004,.000,.014),"gain":Vector3(.985,1.0,1.045),"gam":1.05,"mist":.8},
 	"verdun_de":{"sky":"pioggia","u":.4668,"ex":.92,"sun":1.55,"amb":.82,"bg":.95,"neb":.80,"aer":.62,"con":1.19,"lift":Vector3(-.002,.000,.005),"gain":Vector3(1.045,1.0,.95),"gam":1.06,"mist":.6},
 	"verdun_fr":{"sky":"pioggia","u":.4668,"ex":.90,"sun":2.1,"amb":.78,"bg":.92,"neb":.84,"aer":.62,"con":1.23,"lift":Vector3(-.005,-.004,.002),"gain":Vector3(1.01,.985,1.0),"gam":1.12,"mist":.8}}
-static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk")->Dictionary:
+static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk",wet:=1.0)->Dictionary:
 	var k:Dictionary=C.get(id,C.somme_uk)
 	var hi:=q>1
 	var d:=Vector3(L.sun[0],L.sun[1],L.sun[2]).normalized()
@@ -27,7 +27,8 @@ static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk")->Dictionary:
 	sky.radiance_size=Sky.RADIANCE_SIZE_128
 	e.background_mode=Environment.BG_SKY
 	e.sky=sky
-	e.sky_rotation=Vector3(0,(k.u-.5)*TAU-atan2(d.x,-d.z),0)
+	# nel panorama u=0 guarda a -z: senza mezzo giro il bagliore finiva alle spalle della luce, e le ombre andavano verso il sole
+	e.sky_rotation=Vector3(0,k.u*TAU-atan2(d.x,-d.z),0)
 	e.ambient_light_source=Environment.AMBIENT_SOURCE_SKY
 	e.ambient_light_sky_contribution=1.0
 	e.ambient_light_energy=L.env*k.amb
@@ -43,7 +44,7 @@ static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk")->Dictionary:
 	e.ssao_light_affect=.10
 	e.ssil_enabled=q>2
 	e.ssil_intensity=.8
-	e.ssr_enabled=hi
+	riflessi(e,hi,wet)
 	e.ssr_max_steps=26
 	e.ssr_fade_in=.2
 	e.ssr_fade_out=2.5
@@ -81,7 +82,8 @@ static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk")->Dictionary:
 	s.look_at_from_position(d*50,Vector3.ZERO)
 	s.light_color=Color(k.get("sunC",L.sunC))
 	s.light_energy=L.sunI*.62*k.sun
-	s.light_angular_distance=(.55 if L.sunI>2 else 1.6) if q>2 else 0.0
+	# la penombra che si allarga con la distanza costa 1,3 ms e affiancata non si distingue: solo in cinema()
+	s.light_angular_distance=0.0
 	# vol: il controluce non deve nascondere chi avanza (misurato con vista in dev/test.gd)
 	s.light_volumetric_fog_energy=.95*L.rays*k.get("vol",1.0)
 	s.shadow_enabled=true
@@ -99,8 +101,13 @@ static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk")->Dictionary:
 	s.shadow_contact_shadows_allow=hi
 	p.add_child(s)
 	return {"env":e,"cielo":pm,"sun":s,"d":d,"exp":e.tonemap_exposure,"grade":k,"in":0.0,"out":0.0}
+# senza pozze non c'e' niente da riflettere: la soglia e' quella con cui terrain.gdshader comincia a disegnarle
+const POZZE:=.25
+static func riflessi(e:Environment,hi:bool,wet:float)->void:
+	var on:=hi and wet>=POZZE
+	if e.ssr_enabled!=on: e.ssr_enabled=on
 # cinema: nessun obiettivo di fotogrammi al secondo. Le impostazioni sono globali, quindi si rimettono anche a posto
-static func cinema(E:Dictionary,on:bool)->void:
+static func cinema(E:Dictionary,on:bool,sunI:=1.0)->void:
 	var e:Environment=E.env
 	var gp:=func(k:String)->Variant: return ProjectSettings.get_setting_with_override(k)
 	RenderingServer.directional_shadow_atlas_set_size(8192 if on else int(gp.call("rendering/lights_and_shadows/directional_shadow/size")),true)
@@ -111,6 +118,7 @@ static func cinema(E:Dictionary,on:bool)->void:
 	RenderingServer.sub_surface_scattering_set_quality(RenderingServer.SUB_SURFACE_SCATTERING_QUALITY_HIGH if on else int(gp.call("rendering/environment/subsurface_scattering/subsurface_scattering_quality")))
 	if on:
 		e.ssr_max_steps=96
+		E.sun.light_angular_distance=.55 if sunI>2 else 1.6
 		E.sun.directional_shadow_max_distance=130.0
 # foschia che ristagna in buche e trincee: un volume attorno alla camera che legge il rilievo
 static func mist(p:Node3D,L:Dictionary,k:Dictionary,hmap:Texture2D)->FogVolume:

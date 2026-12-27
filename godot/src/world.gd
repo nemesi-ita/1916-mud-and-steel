@@ -277,6 +277,9 @@ func porta(x0:float,z0:float,y:float,x:float,z:float)->Vector2:
 	# davanti alla porta ma di lato: si scivola verso il vano
 	if absf(dx)<=.36 and u<.9: return to
 	if absf(dx)<1.35 and u<.9: return Vector2(rm.x+move_toward(x0-rm.x,0.0,.05),z0)
+	# contro la parete si scivola lungo il lato libero, invece di restare a spingere
+	for q in [Vector2(x,z0),Vector2(x0,z)]:
+		if rfi(q.x,q.y)==0 and h(q.x,q.y)-y<.7: return q
 	return Vector2(x0,z0)
 # per dove passare quando la meta sta in un altro ambiente: prima la porta, poi il resto. null = strada libera
 func varco(x0:float,z0:float,y0:float,a:int,x:float,z:float,su:=false):
@@ -350,8 +353,14 @@ func node(x:float,z:float)->int:
 func step_to(a:int,b:int)->int: return -1 if a<0 or b<0 else nxt.decode_s16((a*nodes.size()+b)*2)
 func walk(x:float,z:float,X:float,Z:float)->bool:
 	var L:=Vector2(X-x,Z-z).length();var n:=ceili(L/.4);var y:=h(x,z)
-	for i in range(1,n+1): var t:=float(i)/n;var q:=h(x+(X-x)*t,z+(Z-z)*t);if q-y>.75: return false
-	else: y=q
+	# le pareti dei ricoveri fermano quanto la terra. Se la meta e' dentro un ricovero pensa varco() a passare dalla porta
+	var muri:=not rmask.is_empty() and rfi(X,Z)==0 and sotto(x,z,y)==0
+	var px:=x;var pz:=z
+	for i in range(1,n+1):
+		var t:=float(i)/n;var qx:=x+(X-x)*t;var qz:=z+(Z-z)*t;var q:=h(qx,qz)
+		if q-y>.75: return false
+		if muri and rfi(qx,qz)!=0 and porta(px,pz,y,qx,qz)!=Vector2(qx,qz): return false
+		y=q;px=qx;pz=qz
 	return true
 func wire_at(x:float,z:float):
 	for w in wires:
@@ -549,10 +558,26 @@ func _splat()->void:
 	for q in nodes: stain(q.x,q.z,1.9 if int(q.y)==6 else 1.25,.10,0,.75)
 	if sc.ground.trees: for i in 260: stain(rnd(-100,100),rnd(-180,180),rnd(1.5,6.5),rnd(.25,.65),0,randf()*.6)
 func stain(x:float,z:float,r:float,burn:float,blood:float,fresh:=0.0,asp:=1.0,rot:=99.0)->void: stq.append([x,z,r,rot if rot<90 else randf()*6.28,burn,blood,fresh,asp])
+# rumori del suolo disegnati una volta sola: otto punti per metro bastano, il piu' fitto fa tre onde al metro
+var rum:SubViewport
+func _rumore()->void:
+	rum=SubViewport.new()
+	rum.size=Vector2i(1600,3200)
+	rum.disable_3d=true
+	rum.transparent_bg=true
+	rum.render_target_update_mode=SubViewport.UPDATE_ONCE
+	add_child(rum)
+	var c:=ColorRect.new()
+	c.size=Vector2(1600,3200)
+	var m:=ShaderMaterial.new()
+	m.shader=load("res://shaders/rumore.gdshader")
+	c.material=m
+	rum.add_child(c)
 func _terrain()->void:
+	_rumore()
 	img=Image.create_from_data(GX,GZ,false,Image.FORMAT_RF,H.to_byte_array());hmap=ImageTexture.create_from_image(img);var g:Dictionary=sc.ground
 	tmat=ShaderMaterial.new();tmat.shader=shd("terrain",Q.i>1);var base:="burned_ground_01" if g.snow>.3 else "brown_mud_03";var top:="snow_02" if g.snow>.3 else "sparse_grass"
-	for e in [["hmap",hmap],["splat",vp.get_texture()],["ta",_t(base+"_d")],["na",_t(base+"_n")],["ma",_t(base+"_m")],["tb",_t(top+"_d")],["nb",_t(top+"_n")],["mb",_t(top+"_m")],["tc",_t("brown_mud_rocks_01_d")],["nc",_t("brown_mud_rocks_01_n")],["mc3",_t("brown_mud_rocks_01_m")],["tw",_t("excavated_soil_wall_d")],["nw",_t("excavated_soil_wall_n")],["mw",_t("excavated_soil_wall_m")],["chalk",g.chalk],["grass",g.grass],["snow",g.snow],["wet",g.wet],["rain",1.0 if sc.get("weather","")=="drizzle" else 0.0]]: tmat.set_shader_parameter(e[0],e[1])
+	for e in [["hmap",hmap],["splat",vp.get_texture()],["rum",rum.get_texture()],["ta",_t(base+"_d")],["na",_t(base+"_n")],["ma",_t(base+"_m")],["tb",_t(top+"_d")],["nb",_t(top+"_n")],["mb",_t(top+"_m")],["tc",_t("brown_mud_rocks_01_d")],["nc",_t("brown_mud_rocks_01_n")],["mc3",_t("brown_mud_rocks_01_m")],["tw",_t("excavated_soil_wall_d")],["nw",_t("excavated_soil_wall_n")],["mw",_t("excavated_soil_wall_m")],["chalk",g.chalk],["grass",g.grass],["snow",g.snow],["wet",g.wet],["rain",1.0 if sc.get("weather","")=="drizzle" else 0.0]]: tmat.set_shader_parameter(e[0],e[1])
 	tmat.set_shader_parameter("det",1 if Q.i>1 else 0)
 	# da alta in su il suolo sotto i piedi ha una maglia di dodici centimetri
 	var fine:bool=Q.i>1
@@ -1188,15 +1213,32 @@ var carpets:Array[Carpet]=[]
 func _carpet(g:ShaderMaterial,ms:Array,count:int,S:float,n:int,lodd:Array)->void:
 	g.set_shader_parameter("S",S)
 	gmat.append(g)
+	# dal secondo livello in poi l'erba usa la copia senza vettori di movimento
+	var g2:ShaderMaterial=g
+	if g.get_meta("erba") and not g.has_meta("ora"):
+		g2=g.duplicate()
+		_ora(g2)
+		gmat.append(g2)
 	var c:=Carpet.new()
 	add_child(c)
-	c.setup(self,g,ms,count,S,n,lodd)
+	c.setup(self,g,g2,ms,count,S,n,lodd)
 	carpets.append(c)
 func _gmat(sh:String,ps:Array)->ShaderMaterial:
 	var g:=ShaderMaterial.new()
 	g.shader=load("res://shaders/%s.gdshader"%sh)
-	for e in [["hmap",hmap],["splat",vp.get_texture()],["grass",sc.ground.grass],["pit",ptex]]+ps: g.set_shader_parameter(e[0],e[1])
+	g.set_meta("erba",sh=="grass")
+	if sh=="grass" and ps.any(func(e): return e[0]=="inner"): _ora(g)
+	for e in [["hmap",hmap],["rum",rum.get_texture()],["splat",vp.get_texture()],["grass",sc.ground.grass],["pit",ptex]]+ps: g.set_shader_parameter(e[0],e[1])
 	return g
+# chi usa TIME nei vertici viene disegnato con i vettori di movimento, cioe' calcolando ogni vertice due volte:
+# oltre i sette metri l'ondeggiare e' meno di un pixel a fotogramma, e l'istante basta passarlo da update()
+static func _ora(g:ShaderMaterial)->void:
+	if not shc.has("grass_ora"):
+		var s:=Shader.new()
+		s.code=load("res://shaders/grass.gdshader").code.replace("TIME","ora")
+		shc["grass_ora"]=s
+	g.shader=shc["grass_ora"]
+	g.set_meta("ora",true)
 func _grass()->void:
 	# un po' piu' rada di prima: campi calpestati e bombardati, e si vede meglio chi striscia
 	var hi:bool=Q.i>1
@@ -1204,7 +1246,7 @@ func _grass()->void:
 	else: _carpet(_gmat("grass",[]),[_tuft(11,2,.0080,1.0,2),_tuft(8,1,.0135,1.0,0)],int(Q.grass*.84),46.0,8,[11.0])
 	# strato largo: comincia dove quello fitto si dirada
 	_carpet(_gmat("grass",[["inner",9.0]]),[_tuft(9,2,.021,1.9,1),_tuft(9,1,.036,2.1,0)],int(Q.grass*.68),120.0,14,[26.0])
-	if sc.ground.poppy: _carpet(_gmat("grass",[["poppy",true]]),[_poppy()],int(Q.grass/9),46.0,6,[])
+	if sc.ground.poppy: _carpet(_gmat("grass",[["poppy",true]]),[_poppy()],int(Q.grass/9),46.0,6,[7.5])
 # sacco pieno: piu' alto e panciuto del modello, con il fondo piatto
 func _plump(b:Mesh)->ArrayMesh:
 	var a:=b.surface_get_arrays(0)
@@ -1305,24 +1347,28 @@ func _revet()->void:
 func _clods()->void:
 	var n:=int(Q.grass*.20)
 	if n<800: return
-	var sm:=SphereMesh.new()
-	sm.radius=1.0;sm.height=2.0;sm.radial_segments=7;sm.rings=4
-	var a:=sm.get_mesh_arrays()
-	var P:PackedVector3Array=a[Mesh.ARRAY_VERTEX]
-	for i in P.size(): P[i]*=1.0+.55*noise.get_noise_3dv(P[i]*1.7)
-	var st:=SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_smooth_group(-1)
-	for i in a[Mesh.ARRAY_INDEX]: st.add_vertex(P[i])
-	st.generate_normals()
-	_carpet(_gmat("clod",[["td",_t("brown_mud_rocks_01_d")],["tn",_t("brown_mud_rocks_01_n")],["chalk",sc.ground.chalk],["snow",sc.ground.snow],["wet",sc.ground.wet]]),[st.commit()],n,36.0,6,[])
+	# oltre i nove metri un sasso e' alto pochi pixel: bastano meta' delle facce
+	var L:=[]
+	for f in [[7,4],[5,2]]:
+		var sm:=SphereMesh.new()
+		sm.radius=1.0;sm.height=2.0;sm.radial_segments=f[0];sm.rings=f[1]
+		var a:=sm.get_mesh_arrays()
+		var P:PackedVector3Array=a[Mesh.ARRAY_VERTEX]
+		for i in P.size(): P[i]*=1.0+.55*noise.get_noise_3dv(P[i]*1.7)
+		var st:=SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st.set_smooth_group(-1)
+		for i in a[Mesh.ARRAY_INDEX]: st.add_vertex(P[i])
+		st.generate_normals()
+		L.append(st.commit())
+	_carpet(_gmat("clod",[["td",_t("brown_mud_rocks_01_d")],["tn",_t("brown_mud_rocks_01_n")],["chalk",sc.ground.chalk],["snow",sc.ground.snow],["wet",sc.ground.wet]]),L,n,36.0,6,[9.0])
 # onda di uno sparo o di uno scoppio: l'erba si piega e torna su
 var gu:=[Vector4(0,0,0,-99),Vector4(0,0,0,-99)]
 var gui:=0
 var gut:=0.0
 func gust(x:float,z:float,r:float)->void:
 	gu[gui]=Vector4(x,z,r,gut);gui=1-gui
-	for m in gmat: if m.shader.resource_path.ends_with("grass.gdshader"): m.set_shader_parameter("gu0",gu[0]);m.set_shader_parameter("gu1",gu[1])
+	for m in gmat: if m.get_meta("erba"): m.set_shader_parameter("gu0",gu[0]);m.set_shader_parameter("gu1",gu[1])
 # --- cannocchiale: a tredici gradi di campo un oggetto a 150 metri e' grande come uno a venti. Le soglie di distanza si
 # moltiplicano per l'ingrandimento, cosi' trincee, assi e uomini lontani si vedono con il dettaglio giusto
 var foco=null # punto guardato: li' si dispongono erba e zolle
@@ -1361,7 +1407,9 @@ func update(cam:Vector3)->void:
 	if dirty: hmap.update(img);dirty=false
 	if pdirty: ptex.update(pimg);pdirty=false
 	if foco!=null: cam=foco
-	for g in gmat: g.set_shader_parameter("cam",Vector2(cam.x,cam.z))
+	for g in gmat:
+		g.set_shader_parameter("cam",Vector2(cam.x,cam.z))
+		if g.has_meta("ora"): g.set_shader_parameter("ora",gut)
 	for c in carpets: c.update(Vector2(cam.x,cam.z))
 	if not stq.is_empty():
 		var k:float=vp.size.y/D;var n:=mini(stq.size(),2500);var l:=stq.slice(0,n);for s in l: if s.size()<9: s.append(k)

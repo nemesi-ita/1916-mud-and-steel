@@ -9,9 +9,11 @@ var lodd:Array # distanze oltre cui si passa alla forma successiva
 var mms:Array=[]
 var tiles:Array=[]
 var last:=Vector2(1e9,1e9)
-func setup(w_:World,mat:ShaderMaterial,ms:Array,count:int,S_:float,n:int,lodd_:Array)->void:
+var mat:Array[ShaderMaterial]=[] # per il livello piu' vicino e per gli altri
+func setup(w_:World,m0:ShaderMaterial,m1:ShaderMaterial,ms:Array,count:int,S_:float,n:int,lodd_:Array)->void:
 	w=w_
 	S=S_
+	mat=[m0,m1]
 	cell=S/n
 	lodd=lodd_
 	var per:=maxi(1,int(float(count)/(n*n)))
@@ -38,7 +40,7 @@ func setup(w_:World,mat:ShaderMaterial,ms:Array,count:int,S_:float,n:int,lodd_:A
 			var i:=MultiMeshInstance3D.new()
 			var v:=(a*7+b*3+a*b)%4
 			i.multimesh=mms[v][-1]
-			i.material_override=mat
+			i.material_override=m0
 			i.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			i.rotation.y=((a*5+b*11)%4)*PI*.5
 			i.visible=false
@@ -71,3 +73,4 @@ func update(cam:Vector2)->void:
 		if l!=t[4]:
 			t[4]=l
 			i.multimesh=mms[t[3]][mini(l,mms[t[3]].size()-1)]
+			i.material_override=mat[mini(l,1)]

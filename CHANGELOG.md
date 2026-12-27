@@ -1,5 +1,25 @@
 # Changelog — 1916 - Mud & Steel
 
+## Versione del 27 dicembre 2026, soldati bloccati e sole
+
+- **Soldati bloccati:** non restano più a spingere contro lo spigolo di un ricovero. Il percorso gira attorno alle pareti; chi non avanza cerca un altro passaggio e, se non c’è, scavalca la sponda.
+- **In fila:** due compagni non si sovrappongono più, si fanno largo di lato.
+- **Sole basso:** mattina e sera il cielo verso il sole non è più una macchia bianca, si vedono nubi e orizzonte. La luce sul campo non cambia.
+- **Sole e ombre:** su tutti i fronti il sole nel cielo sta dalla parte da cui arriva la luce, prima era dal lato opposto. Di sera chi attacca sulla Somme ha il tramonto di fronte.
+
+## Versione del 27 dicembre 2026, grafica più leggera
+
+Tempo della scheda grafica (RX 580, 1920×1080): **−24% in Alta, −23% in Massima**, media di otto inquadrature sui quattro fronti.
+
+- **Terreno:** le macchie di fango, gesso ed erba si calcolano una volta sola all’avvio, non a ogni pixel.
+- **Erba:** oltre i 7 metri ogni filo non viene più calcolato due volte. Zolle e sassi lontani hanno meno facce.
+- **Candele dei ricoveri:** da fuori restano accese solo se si vedono. Dentro, luce e ombre sono quelle di prima.
+- **Ombre dei soldati:** a media distanza le disegna un modello più semplice.
+- **Riflessi:** si accendono solo dove ci sono pozze, o quando la pioggia le forma.
+- **Effetto finale:** prepara le copie sfocate dello schermo solo con gas, ferite e stordimento.
+- **Risoluzione interna:** 77% in Alta e 80% in Massima (era 87%), ricostruita a piena risoluzione da FSR2.
+- **Penombra che si allarga con la distanza:** solo in Cinema.
+
 ## Versione del 27 dicembre 2026
 
 - **Fazione opposta:** ogni campo si gioca da tutte e due le parti. Chi difende respinge le ondate, può ripiegare sulla linea dietro e poi contrattacca.

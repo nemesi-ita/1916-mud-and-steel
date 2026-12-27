@@ -2,7 +2,7 @@ extends Node
 # Menu, impostazioni, interfaccia e ciclo delle partite
 const SCN:=[["somme_uk","La Somme","Impero britannico","1° luglio 1916, ore 7:30. Bosco di Thiepval, il primo assalto."],["somme_de","La Somme","Impero tedesco","1° luglio, sera. Schwaben Redoubt, il contrattacco."],["verdun_de","Verdun","Impero tedesco","21 febbraio 1916. Bosco di Caures, neve e fanteria d’assalto."],["verdun_fr","Verdun","Repubblica francese","24 ottobre 1916. Douaumont, fango e nebbia."]]
 const DIF:={"somme_uk":"Impero tedesco","somme_de":"Impero britannico","verdun_de":"Repubblica francese","verdun_fr":"Impero tedesco"}
-const QS:={"bassa":{"i":0,"splat":2048,"grass":7000,"att":24,"def":13,"lod":.6,"scale":.67,"part":.45,"dead":.6,"rag":90,"deb":45,"taa":false,"msaa":0},"media":{"i":1,"splat":4096,"grass":18000,"att":34,"def":17,"lod":.8,"scale":.8,"part":.75,"dead":1.0,"rag":140,"deb":80,"taa":true,"msaa":0},"alta":{"i":2,"splat":4096,"grass":36000,"att":44,"def":20,"lod":1.2,"scale":.87,"part":1.3,"dead":1.0,"rag":190,"deb":150,"taa":true,"msaa":0},"massima":{"i":3,"splat":4096,"grass":46000,"att":52,"def":22,"lod":1.7,"scale":.87,"part":1.6,"dead":1.6,"rag":240,"deb":210,"taa":true,"msaa":0},"cinema":{"i":3,"splat":4096,"grass":64000,"att":52,"def":22,"lod":2.2,"scale":1.0,"fsr":true,"part":1.6,"dead":1.6,"rag":240,"deb":210,"taa":true,"msaa":0,"cin":true}}
+const QS:={"bassa":{"i":0,"splat":2048,"grass":7000,"att":24,"def":13,"lod":.6,"scale":.67,"part":.45,"dead":.6,"rag":90,"deb":45,"taa":false,"msaa":0},"media":{"i":1,"splat":4096,"grass":18000,"att":34,"def":17,"lod":.8,"scale":.8,"part":.75,"dead":1.0,"rag":140,"deb":80,"taa":true,"msaa":0},"alta":{"i":2,"splat":4096,"grass":36000,"att":44,"def":20,"lod":1.2,"scale":.77,"part":1.3,"dead":1.0,"rag":190,"deb":150,"taa":true,"msaa":0},"massima":{"i":3,"splat":4096,"grass":46000,"att":52,"def":22,"lod":1.7,"scale":.80,"part":1.6,"dead":1.6,"rag":240,"deb":210,"taa":true,"msaa":0},"cinema":{"i":3,"splat":4096,"grass":64000,"att":52,"def":22,"lod":2.2,"scale":1.0,"fsr":true,"part":1.6,"dead":1.6,"rag":240,"deb":210,"taa":true,"msaa":0,"cin":true}}
 var g:Game
 var snd:Snd
 var qn:="alta"
@@ -13,6 +13,9 @@ var sid:=""
 var ui:CanvasLayer
 var post:ColorRect
 var pm:ShaderMaterial
+# l'effetto finale: intero (gas, ferite, stordimento sfocano lo schermo) e calmo, che non prepara le copie sfocate
+var schermo:Array[Shader]=[null,null]
+var calma:=0.0
 var hud:Control
 var L:={}
 var scr:={}
@@ -72,7 +75,10 @@ func _ready()->void:
 	post.set_anchors_preset(Control.PRESET_FULL_RECT)
 	post.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	pm=ShaderMaterial.new()
-	pm.shader=load("res://shaders/screen.gdshader")
+	schermo[0]=load("res://shaders/screen.gdshader")
+	schermo[1]=Shader.new()
+	schermo[1].code=schermo[0].code.replace("filter_linear_mipmap; // schermo","filter_linear;").replace("const bool CALMO=false;","const bool CALMO=true;")
+	pm.shader=schermo[0]
 	pm.set_shader_parameter("lb",load("res://tex/lens_blood.png"))
 	pm.set_shader_parameter("lm",load("res://tex/lens_mud.png"))
 	post.material=pm
@@ -476,6 +482,9 @@ func _monta(campo:String)->void:
 	var vp:=get_viewport()
 	vp.scaling_3d_mode=Viewport.SCALING_3D_MODE_FSR2 if q.taa and (q.scale<1 or q.get("fsr",false)) else (Viewport.SCALING_3D_MODE_FSR if q.scale<1 else Viewport.SCALING_3D_MODE_BILINEAR)
 	vp.scaling_3d_scale=q.scale
+	# trame viste di taglio e ombre di lampade e scoppi: in massima piu' fini
+	vp.anisotropic_filtering_level=Viewport.ANISOTROPY_8X if q.i>2 else Viewport.ANISOTROPY_4X
+	vp.positional_shadow_atlas_size=4096 if q.i>2 else 2048
 	# quanti punti di errore si accettano prima di usare un modello piu' leggero
 	vp.mesh_lod_threshold=[3.0,2.0,1.6,1.3][q.i] if not q.get("cin",false) else 1.0
 	vp.use_taa=q.taa and q.scale>=1 and not q.get("fsr",false)
@@ -917,6 +926,11 @@ func _process(dt:float)->void:
 	var fu:=.22 if p.outside() else 1.0
 	for e in [["hurt",smoothstep(75,10,p.hp)*.85 if p.alive else (.42+.5*pow(p.dy.t/p.dy.max,2) if p.dy!=null else minf(1,.7+p.deadT*.1))*fu],["shock",p.shock*fu],["supp",p.supp],["dirt",p.dirt if fu==1.0 else 0.0],["lens",p.lens if fu==1.0 else 0.0],["seed",randf()],["heat",1.0 if p.burn>0 else 0.0],["mask",p.maskT],["gas",clampf(p.gasd*.42+(p.gasc*.35 if not p.mask else 0.0),0,1) if p.alive or p.dy!=null else 0.0],["fade",fade if p.alive else maxf(fade,1-maxf(0,p.deadT-2.6)/1.8)]]:
 		pm.set_shader_parameter(e[0],e[1])
+		if e[0] in ["shock","supp","gas"] and e[1]>.03: calma=0.0
+	if p.lens>.002 or p.dirt>.052: calma=0.0 # lo sporco di fondo, .05, non disegna niente
+	calma+=dt
+	var sh:Shader=schermo[1 if calma>1.0 else 0]
+	if pm.shader!=sh: pm.shader=sh
 	# pioggia e neve sull'immagine finale: solo all'aperto e con gli occhi del soldato
 	var ap:=1.0-clampf(g.env["in"]*3.0,0,1)
 	pm.set_shader_parameter("piova",g.mt.v.p*ap)

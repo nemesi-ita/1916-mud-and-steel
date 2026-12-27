@@ -55,6 +55,9 @@ func setup(k:String,v:float)->void:
 	for i in 4: _mi(M("%s_body%d"%[k,i]),R[i]*lodk if i else 0.0,R[i+1]*lodk,i<3)
 	for i in 2:
 		var h:=_mi(M("%s_head%d"%[k,i]),R[i]*lodk if i else 0.0,R[i+1]*lodk,true);heads.append(h);_viso(h,v)
+	# fra i sette e i ventidue metri l'ombra la fa il modello semplice: le lampade la ridisegnano su sei lati
+	parts[1].cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;heads[1].cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_mi(M(k+"_body2"),R[1]*lodk,R[2]*lodk,true).cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	ap=AnimationPlayer.new();ap.callback_mode_process=AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL;ap.playback_default_blend_time=.22;add_child(ap);ap.root_node=NodePath("..");ap.add_animation_library("",lib)
 	gunat=BoneAttachment3D.new();gunat.bone_name="gun";sk.add_child(gunat);_helmet();push()
 # un viso e' una forma dominante piu' un po' di un'altra: in tutto trenta combinazioni, mai due uguali di fila
@@ -64,8 +67,9 @@ static func _viso(h:MeshInstance3D,v:float)->void:
 	var k:=.35*fposmod(v*41.3,1.0)
 	if S[a]>=0: h.set_blend_shape_value(S[a],.95-k)
 	if S[b]>=0: h.set_blend_shape_value(S[b],k)
+const UOMO:=2 # strato degli uomini: la candela lo ignora quando chi gioca e' all'aperto (Game._process)
 func _mi(m:Mesh,a:float,b:float,sh:bool)->MeshInstance3D:
-	var i:=MeshInstance3D.new();i.mesh=m;sk.add_child(i);i.skeleton=NodePath("..");i.skin=skin;i.material_override=mats.corpo;i.visibility_range_begin=a;i.visibility_range_end=b;i.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if sh else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;parts.append(i);return i
+	var i:=MeshInstance3D.new();i.mesh=m;sk.add_child(i);i.skeleton=NodePath("..");i.skin=skin;i.material_override=mats.corpo;i.visibility_range_begin=a;i.visibility_range_end=b;i.layers=UOMO;i.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if sh else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;parts.append(i);return i
 static func helm_mesh(k:String)->Node3D:
 	var n:=Node3D.new()
 	if k=="deP":
@@ -81,7 +85,7 @@ static func helm_mesh(k:String)->Node3D:
 			var t:Color={"uk":Color(.52,.47,.30),"deS":Color(.60,.63,.52),"fr":Color(.62,.71,.84)}[k]
 			for a in [["ta",m.albedo_texture],["tn",m.normal_texture],["tint",Vector3(t.r,t.g,t.b)],["mud",mats.corpo.get_shader_parameter("mud_c")],["wet",mats.corpo.get_shader_parameter("wet")],["snow",mats.corpo.get_shader_parameter("snow")]]: q.set_shader_parameter(a[0],a[1])
 			hel[k]=q
-	for mi in s.find_children("*","MeshInstance3D",true,false): mi.material_override=hel[k];mi.visibility_range_end=130.0*lodk
+	for mi in s.find_children("*","MeshInstance3D",true,false): mi.material_override=hel[k];mi.layers=UOMO;mi.visibility_range_end=130.0*lodk
 	return n
 func _helmet()->void:
 	var a:=BoneAttachment3D.new();a.bone_name="head";sk.add_child(a);helmet=helm_mesh(kit);a.add_child(helmet)

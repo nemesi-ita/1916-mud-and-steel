@@ -3,6 +3,8 @@ render_mode cull_disabled, diffuse_burley, skip_vertex_transform;
 // erba attorno alla camera, piantata sulla mappa delle altezze: i crateri la cancellano
 // UV.x = altezza nello stelo, UV.y = 0 filo, 1 petalo, 2 spiga secca
 uniform sampler2D hmap : filter_linear, repeat_disable;uniform sampler2D splat : filter_linear, repeat_disable;uniform sampler2D pit : filter_linear, repeat_disable;
+uniform sampler2D rum : filter_linear, repeat_disable; // rumori gia' calcolati: vedi rumore.gdshader
+uniform float ora=0.0; // istante per l'erba lontana, che non usa TIME (vedi World._gmat)
 uniform vec2 cam;uniform float S=46.0;uniform float inner=-1.0;uniform float grass=1.0;uniform bool poppy=false;uniform vec4 gu0=vec4(0,0,0,-99);uniform vec4 gu1=vec4(0,0,0,-99);uniform float gut=0.0;uniform float vento=1.0;uniform vec2 size=vec2(200.0,400.0);
 varying vec3 col;varying float vt;varying float lat;
 float h2(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*7.13+p.y*3.7);}
@@ -15,7 +17,7 @@ void vertex(){
 	vec4 o=INSTANCE_CUSTOM;vec2 w=MODEL_MATRIX[3].xz;float hw=h2(w*3.7);o.w=fract(o.w+hw);o.z=fract(o.z+hw*5.3);
 	float dc=distance(w,cam),k=smoothstep(S*.5,S*.5-7.0,dc)*step(max(abs(w.x)-size.x*.5+2.0,abs(w.y)-size.y*.5+2.0),0.0)*smoothstep(inner,inner+5.0,dc);
 	float big=0.0,med=0.0,gm=0.0;
-	if(k>0.0){big=f2(w*.09);med=f2(w*.7+5.0);gm=grass*smoothstep(.30,.48,big*.6+med*.5);if(poppy)gm*=smoothstep(.50,.60,f2(w*.23+31.0));gm*=1.0-textureLod(pit,(w+size*.5+.5)/(size+1.0),0.0).r;k*=step(o.w*.75+.12,gm);}
+	if(k>0.0){vec4 nz=textureLod(rum,w/size+.5,0.0);big=nz.r;med=nz.g;gm=grass*smoothstep(.30,.48,big*.6+med*.5);if(poppy)gm*=smoothstep(.50,.60,f2(w*.23+31.0));gm*=1.0-textureLod(pit,(w+size*.5+.5)/(size+1.0),0.0).r;k*=step(o.w*.75+.12,gm);}
 	if(k<=0.0||(UV.y>1.5&&fract(o.w*57.0)>.42)){VERTEX=vec3(0.0,0.0,1e4);col=vec3(0.0);vt=0.0;}
 	else{
 		float e=.3,h0=H(w);vec2 g=vec2(H(w+vec2(e,0))-H(w-vec2(e,0)),H(w+vec2(0,e))-H(w-vec2(0,e)))/(2.0*e);float sl=1.0-1.0/sqrt(1.0+dot(g,g));vec4 sp=textureLod(splat,vec2(w.x/size.x+.5,w.y/size.y+.5),0.0);

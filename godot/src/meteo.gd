@@ -146,10 +146,11 @@ func _apply(_dt:float)->void:
 	last=q
 	var wt:=minf(1.0,base.wet+bag*.48*(1.0-base.wet*.6))
 	g.w.tmat.set_shader_parameter("wet",wt)
+	Env.riflessi(g.env.env,g.qi>1,wt)
 	g.w.tmat.set_shader_parameter("rain",clampf(v.p*1.3,0,1))
 	if base.snow>0: g.w.tmat.set_shader_parameter("snow",minf(.70,base.snow+nev*.20))
 	for m in g.w.gmat:
-		if m.shader.resource_path.ends_with("grass.gdshader"): m.set_shader_parameter("vento",v.w)
+		if m.get_meta("erba"): m.set_shader_parameter("vento",v.w)
 		else: m.set_shader_parameter("wet",wt)
 	for m in g.w.acque: m.set_shader_parameter("rain",clampf(v.p*1.4,0,1))
 	for k in g.w.mats_kind:

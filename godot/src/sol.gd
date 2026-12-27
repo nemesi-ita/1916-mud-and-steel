@@ -79,6 +79,12 @@ var vt:=-99.0
 var vx:=0.0
 var vz:=0.0
 var stuck:=0.0
+var avT:=0.0 # controllo dell'avanzamento: da quanto, da dove, quante volte di fila non si e' mosso
+var avX:=0.0
+var avZ:=0.0
+var avN:=0
+var via=null # punto libero verso cui si sposta chi era rimasto bloccato
+var viaT:=0.0
 var tank:Node3D
 var scr:=0.0
 var blk:=2.0

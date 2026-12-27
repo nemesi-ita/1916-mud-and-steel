@@ -132,8 +132,8 @@ func setup(scn:String,quality:int,q:Dictionary,s:Snd,u,cls:String,arm:String)->v
 		tgt=1
 		sg=-1.0
 	gsc=sc
-	env=Env.make(self,sc.look,qi,sc.id)
-	Env.cinema(env,Q.get("cin",false))
+	env=Env.make(self,sc.look,qi,sc.id,sc.ground.wet)
+	Env.cinema(env,Q.get("cin",false),sc.look.sunI)
 	if qi>1:
 		mist=Env.mist(self,sc.look,env.grade,w.hmap)
 	oz=Orizz.new()
@@ -435,6 +435,7 @@ func _give(s:Sol,n:String)->void:
 	s.b.gunat.add_child(s.b.gun)
 	for m in s.b.gun.find_children("*","GeometryInstance3D",true,false):
 		m.visibility_range_end=140*Q.lod
+		m.layers=SBody.UOMO
 func _flamer(s:Sol)->void:
 	s.fl=true
 	s.fuel=16
@@ -2420,7 +2421,9 @@ func _process(dt:float)->void:
 	lt-=dt
 	if lt<0:
 		lt=.4
-		var bd:=26.0
+		# all'aperto la candela si vede solo dalla porta: oltre i sedici metri si spegne, sfumando
+		var fuori:bool=env["in"]<=0.0
+		var bd:=16.0 if fuori else 26.0
 		lamp.visible=false
 		for q in w.lamps:
 			var d:=Vector2(q.x-pl.x,q.z-pl.z).length()
@@ -2428,7 +2431,22 @@ func _process(dt:float)->void:
 				bd=d
 				lamp.visible=true
 				lamp.position=q
-	lamp.light_energy=2.2+.25*sin(t*11)+.2*sin(t*23.7)
+		# da fuori non si vede che ombra fa un uomo a lume di candela, ma ridisegnarla costa sei vedute a fotogramma
+		lamp.shadow_caster_mask=0xFFFFFFFF&~SBody.UOMO if fuori else 0xFFFFFFFF
+		lumev=not fuori or not lamp.visible or _lume_in_vista(lamp.position)
+	lume=move_toward(lume,1.0 if lumev else 0.0,dt*3.0)
+	if lume<=0.0: lamp.visible=false
+	lamp.light_energy=(2.2+.25*sin(t*11)+.2*sin(t*23.7))*lume
+	if env["in"]<=0.0 and lamp.visible: lamp.light_energy*=smoothstep(16.0,12.0,Vector2(lamp.position.x-pl.x,lamp.position.z-pl.z).length())
+# la candela del ricovero vicino: da fuori resta accesa solo se si vede lei o lo spazio che rischiara attorno
+var lume:=1.0
+var lumev:=true
+func _lume_in_vista(q:Vector3)->bool:
+	var o:=cam.global_position
+	if o.distance_to(q)<5.0: return true
+	for d in [Vector3.ZERO,Vector3(2.5,0,0),Vector3(-2.5,0,0),Vector3(0,0,2.5),Vector3(0,0,-2.5),Vector3(0,0,5),Vector3(0,0,-5)]:
+		if w.los(q,q+d) and w.los(o,q+d): return true # ci arriva la luce e ci arriva lo sguardo
+	return false
 func _flares(dt:float)->void:
 	for f in flares:
 		f.t+=dt
@@ -3060,8 +3078,9 @@ func _step(s:Sol,dt:float)->void:
 				var u:=q.limit_length(dt*4.5)
 				s.x+=u.x
 				s.z+=u.y
-	if s.st!="climb" and s.vault<=0 and dcam<42 and (Engine.get_physics_frames()+int(s.seed*97.0))%3==0 and w.in_trench(s.x,s.z)>0: _scosta(s,dt*3.0)
+	if s.st!="climb" and s.vault<=0 and dcam<42 and (Engine.get_physics_frames()+int(s.seed*97.0))%3==0 and w.in_trench(s.x,s.z)>0: _scosta(s,dt*3.0);_largo(s,dt*3.0)
 	if s.st!="climb": _soglia(s,ox,oz)
+	_avanza(s,dt)
 	if s.st=="climb":
 		s.ct+=dt/1.25
 		s.want=PI if sg>0 else 0.0
@@ -3105,6 +3124,52 @@ func _step(s:Sol,dt:float)->void:
 		if s.blk<0:
 			s.blk=rnd(1.5,5)
 		b.face(s.scr,1.0 if s.blk<.12 else (.4 if s.supp>1 else 0.0))
+# due compagni non stanno nello stesso punto: si fanno largo di lato, piu' piano di quanto camminano, cosi' nessuno resta spinto indietro
+func _largo(s:Sol,dt:float)->void:
+	if s.rm!=0 or s.mg!=null or s.cn!=null or s.st=="evac" or s.has_meta("job"): return
+	for q in sol:
+		if q==s or q.team!=s.team or absf(q.x-s.x)>.5 or absf(q.z-s.z)>.5 or absf(q.y-s.y)>1.0 or q.down>0: continue
+		var d:=Vector2(s.x-q.x,s.z-q.z)
+		var l:=d.length()
+		if l>.5: continue
+		d=d/l if l>.02 else Vector2(cos(s.seed*40.0),sin(s.seed*40.0))
+		var k:=.45*dt
+		if w.gy(s.x+d.x*(k+.3),s.z+d.y*(k+.3),s.y+.25)-s.y<.5 and w.rfi(s.x+d.x*k,s.z+d.y*k)==0:
+			s.x+=d.x*k
+			s.z+=d.y*k
+		return
+# chi vuole camminare ma non si sposta: prima cerca un altro passaggio, poi scavalca la sponda
+func _avanza(s:Sol,dt:float)->void:
+	if s.tsp<.3 or s.st=="climb" or s.vault>0 or s.gu>0 or s.charge and s.st!="adv":
+		s.avT=0.0
+		s.avX=s.x
+		s.avZ=s.z
+		if s.tsp<.3 and s.st!="climb" and s.gu<=0: s.avT=-.4
+		return
+	s.avT+=dt
+	if s.avT<1.3: return
+	var d:=Vector2(s.x-s.avX,s.z-s.avZ).length()
+	s.avT=0.0
+	s.avX=s.x
+	s.avZ=s.z
+	if d>.45:
+		s.avN=0
+		return
+	s.avN+=1
+	if s.avN%3==0 and w.in_trench(s.x,s.z)>0 and s.rm==0:
+		s.via=null
+		s.vault=1.2
+		return
+	var a:=w.node(s.x,s.z)
+	if a<0: return
+	# un punto del camminamento poco lontano, raggiungibile in linea retta; altrimenti il centro del corridoio
+	var L:=[]
+	for j in w.nodes.size():
+		var n=w.nodes[j]
+		var l:=Vector2(n.x-s.x,n.z-s.z).length()
+		if l>1.5 and l<7.0 and w.walk(s.x,s.z,n.x,n.z): L.append(n)
+	s.via=L.pick_random() if not L.is_empty() else w.nodes[a]
+	s.viaT=2.6
 # le spalle hanno uno spessore: chi sfiora la parete ne viene scostato, invece di infilarci un braccio
 func _scosta(s:Sol,dt:float)->void:
 	var ux:=0.0
@@ -3542,6 +3607,10 @@ func _think(s:Sol,dt:float)->void:
 	s.rush=false
 	if s.gu>0 or s.stT>0 or s.thr>0:
 		return
+	if s.via!=null:
+		s.viaT-=dt
+		if s.viaT<=0 or s.st in ["resa","pris","climb"] or _go(s,s.via.x,s.via.z,2.0): s.via=null
+		else: return
 	if um.resa(s,dt) or um.nurse(s,dt) or um.fuga(s,dt) or um.gin(s,dt) or _via_fuoco(s) or um.busy(s,dt) or um.post(s,dt) or um.judge(s,dt) or um.charge(s,dt):
 		return
 	if s.st=="evac":

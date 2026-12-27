@@ -6,6 +6,8 @@
 nascondi(){
 	[ "$(cd "$1" && pwd)" = "$(cd godot && pwd)" ] && { echo "nascosto.sh: non scrivo override.cfg dentro godot/" >&2; exit 1; }
 	printf '[display]\nwindow/size/no_focus=true\nwindow/size/window_width_override=1\nwindow/size/window_height_override=1\n' > "$1/override.cfg"
+	# PROFILO=1: ogni secondo Godot scrive quanto dura ciascun passaggio sulla scheda grafica
+	[ -n "$PROFILO" ] && printf '\n[debug]\nsettings/stdout/print_gpu_profile=true\n' >> "$1/override.cfg"
 	grep -q 'window_set_position' "$1/dev/test.gd" || sed -i 's/^func _ready():\r\?$/&\n\tDisplayServer.window_set_position(Vector2i(-8000,0))/' "$1/dev/test.gd"
 }
 if [ -z "$PROJ" ]; then
