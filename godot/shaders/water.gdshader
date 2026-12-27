@@ -6,6 +6,8 @@ uniform sampler2D splat : filter_linear, repeat_disable;
 uniform sampler2D hmap : filter_linear, repeat_disable;
 uniform vec3 sky=vec3(.52,.55,.58);
 uniform vec2 size=vec2(200.0,400.0);
+// onde mosse da colpi, passi e corpi: x, z, istante, forza. Spente dalle impostazioni della grafica restano a zero
+uniform vec4 onde[24];uniform int nonde=0;uniform float ora=0.0;
 varying vec3 wp;
 float h2(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*7.13+p.y*3.7);}
 float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y);}
@@ -18,6 +20,15 @@ void fragment(){
 	vec3 n=normalize(vec3((a-b)*.6,1.0,(a-c)*.6));
 	vec2 k=floor(p*4.0);float ph=fract(TIME*1.2+h2(k)*7.0);vec2 q=fract(p*4.0)-.5;float d=length(q);
 	n.xz+=normalize(q+1e-4)*sin((d-ph*.5)*55.0)*smoothstep(.08,.0,abs(d-ph*.5))*(1.0-ph)*.3*rain;
+	float schiuma=0.0;
+	for(int i=0;i<nonde;i++){
+		vec4 u=onde[i];float et=ora-u.z;vec2 r=p-u.xy;float dd=length(r);
+		if(et<0.0||et>3.6||dd>4.2)continue;
+		float fr2=dd-et*(.75+.18*u.w),lg=mix(46.0,24.0,clamp(u.w*.6,0.0,1.0));
+		float en=exp(-fr2*fr2*(30.0/(1.0+et*3.0)))*exp(-et*1.25)*u.w*smoothstep(0.0,.06,dd)/(1.0+dd*.8);
+		n.xz+=r/max(dd,.01)*sin(fr2*lg)*en*.85;
+		schiuma+=smoothstep(.16*u.w+et*.5,.05*u.w,dd+.06*f2(p*22.0))*exp(-et*5.0)*min(u.w,1.4);
+	}
 	// profondita' stimata dal disegno della pozza: niente copia dello schermo, costa molto meno
 	float dw=wp.y-textureLod(hmap,(((p+size*.5)*4.0)+.5)/(size*4.0+1.0),0.0).r;float dep=clamp(dw*4.0+.25*f2(p*.6+3.0),0.0,1.6);
 	vec4 sp=texture(splat,vec2(p.x/size.x+.5,p.y/size.y+.5));
@@ -44,6 +55,7 @@ void fragment(){
 		float bz=h2(floor(p*34.0)),bd=length(fract(p*34.0)-.5);float bub=step(.90,bz)*smoothstep(.36,.26,bd)*smoothstep(.09,.02,dw)*sc1;o=mix(o,vec3(.16,.14,.11),bub*.6);
 		ro=mix(mix(.035,.30,sc1*.7),.22,clamp(bl*.7,0.0,1.0));sc=.55;
 	}
+	o=mix(o,vec3(.30,.285,.25),clamp(schiuma*.6,0.0,.65));
 	NORMAL=normalize((VIEW_MATRIX*vec4(normalize(n),0.0)).xyz);
 	ALBEDO=o;ROUGHNESS=ro;SPECULAR=sc;
 }

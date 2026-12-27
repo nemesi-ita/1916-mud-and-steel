@@ -93,16 +93,21 @@ func start(rain:bool)->void:
 	for k in loops:
 		loops[k].play()
 	loops.rain.volume_db=-13.0 if rain else -80.0
+	rm=1.0
+	room(0.0)
 func stop()->void:
 	for k in loops:
 		loops[k].stop()
 func lv(n:String,x:float)->void:
 	loops[n].volume_db=lerpf(loops[n].volume_db,linear_to_db(maxf(x,.0001)),.25)
+# l'acqua si deve appena sentire, sotto le armi e i passi
+const PIANO:={"acqua":.16,"tonfo":.22}
 func play(n:String,p=null,v:=1.0,pitch:=1.0,ref:=8.0)->void:
 	# le armi hanno solo registrazioni con suffisso (_n, _m, _f, _p): cercare il nome nudo le rendeva mute
 	if not lib.has(n) and not lib.has(n+"_n"):
 		return
 	played[n]=int(played.get(n,0))+1
+	v*=PIANO.get(n,1.0)
 	var pt:=pitch*randf_range(.955,1.045)
 	if lib.has(n+"_n"):
 		pt=pitch*randf_range(.975,1.025)
@@ -157,6 +162,18 @@ func _process(dt:float)->void:
 		a.unit_size=e[5]
 		a.play(maxf(0,a.stream.get_length()-e[6]*e[4]) if e[6]>0 else 0.0)
 	pend=k
+# sotto terra: eco corta e fitta del legno, il fronte arriva ovattato. x va da 0 (aperto) a 1 (ricovero)
+var rm:=0.0
+func room(x:float)->void:
+	if absf(x-rm)<.01 and not (x==0.0 and rm!=0.0): return
+	rm=x
+	var r:AudioEffectReverb=AudioServer.get_bus_effect(AudioServer.get_bus_index("Mondo"),1)
+	r.room_size=lerpf(.55,.24,x)
+	r.damping=lerpf(.7,.5,x)
+	r.wet=lerpf(.09,.20,x)
+	r.predelay_msec=lerpf(40,20,x)
+	loops.amb.volume_db=lerpf(-9.0,-20.0,x)
+	loops.front.volume_db=lerpf(-8.0,-15.0,x)
 func deaf(x:float)->void:
 	lpf.cutoff_hz=lerpf(20000.0,420.0,clampf(sqrt(x),0,1))
 	lv("ring",x*.32)

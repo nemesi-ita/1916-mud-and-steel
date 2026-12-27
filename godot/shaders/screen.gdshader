@@ -6,6 +6,11 @@ uniform float hurt=0.0;uniform float shock=0.0;uniform float supp=0.0;uniform fl
 uniform float sharp=.55;
 uniform vec3 lift=vec3(0.0);uniform vec3 gain=vec3(1.0);uniform float gam=1.0; // tinta del fronte
 float h(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*7.13+p.y*3.7);}
+uniform float piova=0.0;uniform float neve=0.0;uniform vec2 testa=vec2(0.0);uniform float vento=1.0;uniform vec3 tprec=vec3(.7);
+float hp(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x*7.13+p.y*3.7);}
+// gocce su piani a distanza diversa: colonne strette, ognuna con la sua velocita'
+float gocce(vec2 u,float t){float o=0.0;for(int i=0;i<4;i++){float k=1.0+float(i)*.85;vec2 q=u*k;q.x+=q.y*(.05+.05*vento);q*=vec2(46.0,2.6);float c=floor(q.x),r=hp(vec2(c,float(i)*7.0));q.y-=t*(3.6+1.5*r)/sqrt(k)*1.6;q.y+=r*17.0;float d=floor(q.y);float on=step(hp(vec2(c+3.0,d)),.48*piova);vec2 f=fract(q);float x=abs(f.x-.2-.6*hp(vec2(c,d+9.0)));o+=on*smoothstep(.075,.0,x)*smoothstep(.0,.35,f.y)*smoothstep(.72,.45,f.y)*(.40/k+.08);}return o;}
+float fiocchi(vec2 u,float t){float o=0.0;for(int i=0;i<4;i++){float k=1.0+float(i)*1.1;vec2 q=u*k*5.0;q+=vec2(-t*(.35*vento)+.25*sin(t*.7+float(i)*2.0),-t*(.75+.15*float(i)));vec2 c=floor(q);for(int a=0;a<2;a++){vec2 e=vec2(float(a)*.5);vec2 g=floor(q+e),f=fract(q+e)-.5;float r=hp(g+float(i)*13.0+float(a)*31.0);vec2 j=(vec2(hp(g+5.0),hp(g+11.0))-.5)*.7+.06*vec2(sin(t*2.0+r*20.0),0.0);float z=.020+.040*r*r;o+=step(r,.92*neve)*smoothstep(z,z*.35,length(f-j))*(.75/sqrt(k));}}return min(o,1.0);}
 void fragment(){
 	vec2 uv=SCREEN_UV,c=uv-.5;float r=length(c*vec2(1.0,.82));
 	float bl=0.0,md=0.0;
@@ -17,6 +22,7 @@ void fragment(){
 	vec3 k=vec3(textureLod(scr,uv+dv+g,lod).r,textureLod(scr,uv+g*.5,lod).g,textureLod(scr,uv-dv-g,lod).b);if(shock>.05)k=mix(k,textureLod(scr,uv-g*1.6,lod+.5).rgb,.35*shock);
 	// nitidezza: recupera il dettaglio ammorbidito dall'antialiasing, solo dove l'immagine e' a fuoco
 	if(lod<.35){vec2 px=SCREEN_PIXEL_SIZE;vec3 av=(textureLod(scr,uv+vec2(px.x,0.0),0.0).rgb+textureLod(scr,uv-vec2(px.x,0.0),0.0).rgb+textureLod(scr,uv+vec2(0.0,px.y),0.0).rgb+textureLod(scr,uv-vec2(0.0,px.y),0.0).rgb)*.25;k=max(k+clamp(k-av,-.07,.07)*sharp*(1.0-lod/.35),0.0);}
+	if(piova+neve>.02){vec2 u=vec2(c.x*SCREEN_PIXEL_SIZE.y/SCREEN_PIXEL_SIZE.x,c.y)+testa;float o=piova>.02?gocce(u,TIME):0.0;if(neve>.02)o=max(o,fiocchi(u,TIME));k=mix(k,max(k,tprec)*.55+tprec*.45,clamp(o,0.0,.85));}
 	k*=tint;
 	// tinta propria di ogni fronte: neri, luci, mezzitoni
 	k=pow(max(k*gain+lift*(1.0-k),0.0),vec3(gam));float l=dot(k,vec3(.3,.59,.11));k=mix(k,vec3(l)*vec3(1.06,.96,.92),clamp(hurt*.75+shock*.4,0.0,.9));

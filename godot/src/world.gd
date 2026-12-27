@@ -13,6 +13,10 @@ var H0:PackedFloat32Array
 var mask:PackedByteArray
 var nxt:PackedByteArray
 var nodes:Array[Vector3]=[] # x, tipo, z
+const Comando:=preload("res://src/comando.gd")
+var hq:Array=[] # rifugi dei comandanti con l'osservatorio
+var hq_map:ImageTexture=null
+var wicks:Array=[] # fiammelle di candela, senza luce propria
 var grid:={}
 var ln:={}
 var tr:={}
@@ -46,18 +50,118 @@ var Q:Dictionary
 var bodyb:PackedByteArray
 static func rnd(a:float,b:float)->float: return a+randf()*(b-a)
 func _slice(r:Array)->PackedByteArray: return bodyb.slice(int(r[0]),int(r[0]+r[1]))
+# --- la fazione opposta: stesso campo, girato di mezzo giro. Le linee 1, 2 e 3 sono sempre quelle di chi gioca, il terreno
+# e' quello vero visto dall'altra parte. Nel nome del campo la parola _r chiede il rovescio: verdun_fr_r, verdun_fr_r_1
+var forti:Array=[-1,-3] # linee con i bunker delle mitragliatrici
+static func base(id:String)->String: return id.replace("_r","")
+const KIT:={"uk":{"name":"Mills No. 5","rifle":"Lee-Enfield SMLE Mk III","knife":"Pugnale da trincea","mag":10,"clip":5,"names":"uk","sleeve":"#5f553a","whistle":1,"shout":["Stand to!","Steady, boys!","Give ’em hell!"]},
+	"fr":{"name":"Granata F1","rifle":"Lebel Mle 1886 M93","knife":"Pugnale da trincea Mle 1916","mag":8,"clip":1,"names":"fr","sleeve":"#6b7682","whistle":1,"shout":["En avant!","À la baïonnette!","Courage, les gars!"]},
+	"de":{"name":"Stielhandgranate","rifle":"Gewehr 98","knife":"Nahkampfmesser","mag":5,"clip":5,"names":"de","sleeve":"#5a6052","whistle":1,"shout":["Vorwärts!","Los, los, los!","Handgranaten vor!"]}}
+const ROV:={
+	"somme_uk":{"side":"Impero tedesco","unit":"26ª Divisione di riserva","place":"Thiepval, prima linea sotto la Schwaben Redoubt","brief":["Sette giorni e sette notti di bombardamento, chiusi nei ricoveri scavati nel gesso. Acqua e pane arrivano a stento.","Quando il tiro si allunga bisogna essere al parapetto prima di loro: è questione di secondi.","Difendete la prima linea. Se cade, c’è la seconda."],
+		"after":["A Thiepval l’assalto britannico fu fermato quasi ovunque davanti ai reticolati. La Schwaben Redoubt, presa al mattino dagli irlandesi della 36ª Divisione, tornò tedesca in serata.","Quel giorno i britannici persero 57.470 uomini, 19.240 dei quali morti."],
+		"persa":"Qui gli irlandesi hanno sfondato e tengono la linea. Nella realtà la 36ª Divisione prese la Schwaben Redoubt, ma isolata e senza munizioni la perse la sera stessa."},
+	"somme_de":{"side":"Impero britannico","unit":"36ª Divisione (Ulster)","place":"Schwaben Redoubt, presa questa mattina","brief":["Siete nella ridotta dal mattino. Le divisioni ai lati non sono passate: sparano da tre parti.","Bombe a mano e acqua sono quasi finite, e la terra di nessuno alle vostre spalle è battuta dalle mitragliatrici.","Tenete la trincea fino a notte."],
+		"after":["Nella realtà la linea non tenne: dopo il tramonto i contrattacchi tedeschi ricacciarono la 36ª Divisione dalla Schwaben Redoubt.","I britannici la ripresero soltanto in ottobre, dopo tre mesi e mezzo di assalti."],
+		"persa":"La ridotta è di nuovo tedesca. Andò così anche nella realtà: la sera del 1° luglio i superstiti dell’Ulster dovettero ripiegare."},
+	"verdun_de":{"side":"Repubblica francese","unit":"56° e 59° battaglione cacciatori a piedi","place":"Bosco di Caures (Bois des Caures)","brief":["Dalle sette del mattino oltre mille cannoni hanno battuto il bosco. Metà dei ricoveri è crollata sugli uomini.","Adesso il tiro si allunga, e fra i tronchi spezzati si muovono le pattuglie tedesche.","Il tenente colonnello Driant è con voi. Tenete la linea."],
+		"after":["I cacciatori di Driant resistettero fino al giorno dopo, contro forze molto più numerose. Dei circa 1.200 uomini, un centinaio sfuggì alla morte o alla cattura. Driant fu ucciso il 22 febbraio.","La battaglia durò trecento giorni e costò circa 700.000 perdite tra morti, feriti e dispersi delle due parti."],
+		"persa":"Il bosco è perduto. Andò così anche nella realtà: cadde il 22 febbraio, dopo due giorni di resistenza, e con lui cadde Driant."},
+	"verdun_fr":{"side":"Impero tedesco","unit":"Fanteria della 5ª Armata","place":"Trincee sotto il forte di Douaumont","brief":["Da giorni l’artiglieria francese spiana le buche una per una. Nel fango non c’è più una vera trincea, solo crateri collegati fra loro.","La nebbia è così fitta che non si vede oltre i cento metri. Li sentirete prima di vederli.","Avete tre linee. Difendetele una alla volta."],
+		"after":["Il 24 ottobre, nella realtà, la linea tedesca cedette in poche ore: le tre divisioni del generale Mangin ripresero il forte di Douaumont, perduto dai francesi in febbraio.","I resti di almeno 130.000 soldati non identificati, francesi e tedeschi, riposano mescolati nell’ossario di Douaumont."],
+		"persa":"I francesi sono passati. Andò così anche nella realtà: quel pomeriggio il forte di Douaumont tornò in mano loro."}}
+static func _rovescia_sc(s:Dictionary)->void:
+	var a:Dictionary=s.def
+	var b:Dictionary=s.att
+	var k:Dictionary=KIT["de" if String(a.kit).begins_with("de") else a.kit]
+	for e in k: if e!="shout": a[e]=k[e]
+	s.att=a
+	s.def=b
+	s.shout=k.shout
+	s.rov=true
+	s.walk=0.0
+	s.field.creep=0.0
+	s.field.out=0.0
+	s.look.sun=[-s.look.sun[0],s.look.sun[1],-s.look.sun[2]]
+	for e in ROV[s.id]: s[e]=ROV[s.id][e]
+# dati dello scenario, gia' dalla parte giusta
+static func scheda(id:String)->Dictionary:
+	var f:=FileAccess.open("res://data/%s.world"%base(id),FileAccess.READ)
+	var hl:=f.get_32()
+	f.get_32()
+	var s:Dictionary=JSON.parse_string(f.get_buffer(hl).get_string_from_utf8()).sc
+	if base(id)!=id: _rovescia_sc(s)
+	return s
+static func _neg(a:PackedFloat32Array)->PackedFloat32Array:
+	a.reverse()
+	for i in a.size(): a[i]=-a[i]
+	return a
+# mezzo giro attorno all'asse verticale: x e z cambiano segno, le linee cambiano numero
+func _gira()->void:
+	_rovescia_sc(J.sc)
+	forti=[1,3]
+	H.reverse();H0.reverse();mask.reverse()
+	for n in J.nodes:
+		n[0]=-n[0];n[1]=-n[1]
+		if absi(int(n[2]))<=3: n[2]=-n[2]
+	for l in [J.rooms,J.roofs,J.get("nic",[]),J.signs]:
+		for r in l:
+			for k in ["x","z","z0","z2","zt","s","k"]: if r.has(k): r[k]=-r[k]
+	for l in [J.stains,J.wires,J.dug,J.pools,J.trees,J.ladders]:
+		for r in l: r[0]=-r[0];r[1]=-r[1]
+	for r in J.stains: r[3]+=PI
+	for r in J.dug: r[2]=-r[2]
+	for r in J.lamps: r[0]=-r[0];r[2]=-r[2]
+	for r in J.get("lanes",[]): r[0]=-r[0];r[2]=-r[2];r[3]=-r[3]
+	for m in J.get("mounds",[]): m.p[0]=-m.p[0];m.p[2]=-m.p[2]
+	for n in ["mgx","hqx"]:
+		var o:={}
+		for k in J.get(n,{}):
+			var v=J[n][k]
+			o[str(-int(k))]=v.map(func(x):return -x) if v is Array else -v
+		J[n]=o
+func _girt(b:PackedFloat32Array)->PackedFloat32Array:
+	# righe x e z della matrice cambiate di segno
+	for i in range(0,b.size(),12):
+		for j in 4:
+			b[i+j]=-b[i+j]
+			b[i+8+j]=-b[i+8+j]
+	return b
+# le scale della nuova prima linea si riconoscono fra gli oggetti posati
+func _scale()->void:
+	ladders=[]
+	for i in J.inst:
+		if i.kind!="ladder": continue
+		var b:=_girt(_slice(i.x).to_float32_array())
+		for k in i.n:
+			var x:=b[k*12+3]
+			if absf(b[k*12+11]-tc(x,1)+.8)<1.0: ladders.append([x,tc(x,1)-.86])
+	var x:=-84.0
+	while x<=84.0:
+		if not steep(x,1,.6) and not ladders.any(func(l):return absf(l[0]-x)<7.0) and not mgx.get(1,[]).any(func(m):return absf(m-x)<3.5): ladders.append([x,tc(x,1)-.86])
+		x+=2.0
 func load_world(id:String,q:Dictionary)->void:
-	Q=q;var f:=FileAccess.open("res://data/%s.world"%id,FileAccess.READ);var hl:=f.get_32();var bl:=f.get_32();J=JSON.parse_string(f.get_buffer(hl).get_string_from_utf8());bodyb=f.get_buffer(f.get_length()-f.get_position()).decompress(bl,FileAccess.COMPRESSION_ZSTD)
-	sc=J.sc;H=_slice(J.H).to_float32_array();H0=_slice(J.H0).to_float32_array();mask=_slice(J.mask);nxt=_slice(J.nx);noise.frequency=.9;noise.seed=7
+	Q=q;var ro:=base(id)!=id;var f:=FileAccess.open("res://data/%s.world"%base(id),FileAccess.READ);var hl:=f.get_32();var bl:=f.get_32();J=JSON.parse_string(f.get_buffer(hl).get_string_from_utf8());bodyb=f.get_buffer(f.get_length()-f.get_position()).decompress(bl,FileAccess.COMPRESSION_ZSTD)
+	sc=J.sc;H=_slice(J.H).to_float32_array();H0=_slice(J.H0).to_float32_array();mask=_slice(J.mask);nxt=_slice(J.nx)
+	if ro: _gira();sc=J.sc
+	noise.frequency=.9;noise.seed=7
 	for n in J.nodes: nodes.append(Vector3(n[0],n[2],n[1]))
 	for i in nodes.size():
 		var k:=Vector2i(floori(nodes[i].x/4),floori(nodes[i].z/4))
 		if not grid.has(k): grid[k]=PackedInt32Array()
 		grid[k].append(i)
 	for k in J.line: var o:Dictionary=J.line[k];ln[int(k)]=_slice(o.l).to_float32_array();tr[int(k)]=_slice(o.t).to_float32_array();fl[int(k)]=_slice(o.f).to_float32_array()
+	if ro:
+		var a:=ln;var b:=tr;var c:=fl
+		ln={};tr={};fl={}
+		for k in a:
+			ln[-k]=_neg(a[k]);tr[-k]=_neg(b[k]);var u:PackedFloat32Array=c[k];u.reverse();fl[-k]=u
 	rooms=J.rooms;roofs=J.roofs;wires=J.wires;ladders=J.ladders;dug=J.dug;trees=J.trees;for l in J.lamps: lamps.append(Vector3(l[0],l[1],l[2]))
 	for k in J.mgx: mgx[int(k)]=J.mgx[k]
-	_bars();_splat();_terrain();_props();_wlev();_revet();_clods();_wire();_dress();_far();if Q.grass>0 and sc.ground.grass>0: _grass()
+	if ro: _scale()
+	_bars();Comando.dig(self);_splat();_terrain();_props();Comando.clear(self);_wlev();_revet();_clods();_wire();_dress();seat_bags();_sgombera();_far();if sc.ground.grass>0: _pits()
+	if Q.grass>0 and sc.ground.grass>0: _grass()
+	for m in dyn: _segna(m) # reticolo degli oggetti pronto prima della prima esplosione
 	body=StaticBody3D.new();body.collision_layer=1;body.collision_mask=0;add_child(body);bodyb=PackedByteArray()
 func _samp(a:PackedFloat32Array,x:float)->float: var u:=clampf((x+100.0)*5.0,0,999.99);var i:=int(u);return a[i]+(a[i+1]-a[i])*(u-i)
 func line(x:float,k:int)->float: return _samp(ln[k],x)
@@ -65,10 +169,172 @@ func tc(x:float,k:int)->float: return _samp(tr[k],x)
 func floor_y(x:float,k:int)->float: return _samp(fl[k],x)
 func steep(x:float,k:int,d:=.5)->bool: return absf(tc(x+d,k)-line(x+d,k)-tc(x-d,k)+line(x-d,k))>.12
 func h(x:float,z:float)->float:
+	if x>100.0 or x<-100.0 or z>200.0 or z<-200.0: return hx(x,z)
 	var u:=clampf((x+100.0)*4.0,0,799.99);var v:=clampf((z+200.0)*4.0,0,1599.99);var i:=int(u);var j:=int(v);u-=i;v-=j;var o:=j*GX+i
 	return (H[o]*(1.0-u)+H[o+1]*u)*(1.0-v)+(H[o+GX]*(1.0-u)+H[o+GX+1]*u)*v
-func hs(x:float,z:float)->float:
+# suolo su cui poggiano i corpi: con la quota y sa distinguere chi sta sul tetto di un ricovero da chi sta dentro
+func hs(x:float,z:float,y:=-1e9)->float:
+	if y>-1e8 and rfi(x,z)>0:
+		var g:=gy(x,z,y)
+		if g>h(x,z)+.4: return g
 	return h(x,z)+(.07 if in_trench(x,z)>0 else 0.0)
+# suolo sotto un corpo. y e' la quota del bacino: decide una volta per tutte se l'uomo sta dentro o sopra il riparo.
+# Chiederlo osso per osso tirava la testa sul tetto e lasciava il resto appeso al soffitto
+func hb(x:float,z:float,y:float)->float:
+	var a:=h(x,z)+(.07 if in_trench(x,z)>0 else 0.0)
+	var i:=rfi(x,z)
+	if i>0 and y>rfs[i-1].und-.05: a=maxf(a,rtop(i-1,x,z))
+	for bl in blocks:
+		var bb:AABB=bl.bb
+		if x>bb.position.x and x<bb.end.x and z>bb.position.z and z<bb.end.z and y>bb.end.y-.12: a=maxf(a,bb.end.y+.05)
+	return a
+# soffitto sopra un corpo che sta dentro
+func hc(x:float,z:float,y:float)->float:
+	var i:=rfi(x,z)
+	if i>0 and y<=rfs[i-1].und-.05: return rfs[i-1].und
+	return 1e9
+# --- tetti dei ricoveri: travi e terra di riporto reggono chi ci cammina e fermano colpi, granate e vista
+var rmask:=PackedByteArray()
+var rfs:Array=[] # x, z, mezza larghezza, mezza profondita', sotto, sopra, principale, resistenza, stanza
+func rfi(x:float,z:float)->int:
+	if rmask.is_empty(): return 0
+	var i:=roundi((x+100.0)*4.0);var j:=roundi((z+200.0)*4.0);return 0 if i<0 or j<0 or i>=GX or j>=GZ else rmask[j*GX+i]
+func rtop(i:int,x:float,z:float)->float:
+	var r:Dictionary=rfs[i]
+	if not r.main or r.has("flat"): return r.top
+	var a:float=clampf((x-r.x)/r.hw,-1,1);var b:float=clampf((z-r.z)/r.hd,-1,1);var e:=1-pow(maxf(absf(a),absf(b)),4)
+	return r.top+e*.55+(noise.get_noise_2d(a*3+r.hw*2,b*3)*.18 if e>.05 else 0.0)-.04
+# quota a cui si ferma chi si trova all'altezza y: sul tetto o sul fondo
+func gy(x:float,z:float,y:float)->float:
+	var a:=h(x,z);var i:=rfi(x,z)
+	if i==0: return a
+	var t:=rtop(i-1,x,z)
+	return maxf(a,t) if y>rfs[i-1].und-.45 or y>t-.75 else a
+# soffitto sopra la testa di chi e' dentro, altrimenti lontanissimo
+func cei(x:float,z:float,y:float)->float:
+	var i:=rfi(x,z)
+	if i==0: return 1e9
+	var r:Dictionary=rfs[i-1]
+	return r.und if y<=r.und-.45 and h(x,z)<r.und-.5 else 1e9
+# spazio libero attorno a un punto, negativo dentro la terra o dentro un tetto
+func clr(x:float,z:float,y:float)->float:
+	var a:=y-h(x,z);var i:=rfi(x,z)
+	if i==0: return a
+	var u:float=rfs[i-1].und
+	if y-a>=u: return a
+	var t:=rtop(i-1,x,z)
+	if y>=t: return y-t
+	return -.05 if y>u else minf(a,u-y)
+# --- chi sta sotto un tetto: +n dentro la camera del ricovero n, -n sulla scala o nella nicchia, 0 all'aperto
+var rid:={} # numero -> stanza
+func sotto(x:float,z:float,y:float)->int:
+	var i:=rfi(x,z)
+	if i==0: return 0
+	var r:Dictionary=rfs[i-1]
+	if r.get("gone",false) or y>r.und-.45: return 0
+	var rm:Dictionary=r.room
+	if not rm.has("n"): return 0
+	var dx:=absf(x-rm.x)
+	if rm.has("nicchia"): return -int(rm.n) if dx<rm.hw0+.05 and (z-rm.z0)*rm.s>-.5 else 0
+	var u:float=(z-rm.z0)*rm.dr
+	if u>rm.L-.05: return int(rm.n) if dx<=rm.w*.5+.05 and u<rm.L+rm.d+.1 else 0
+	return -int(rm.n) if u>.05 and dx<.70 else 0
+var sali:=false # il passo chiesto porta sul tetto: ci si sale, non ci si cade dentro
+# in un ricovero si entra e si esce solo dalla porta: restituisce la posizione consentita per chi va da (x0,z0) a (x,z)
+func porta(x0:float,z0:float,y:float,x:float,z:float)->Vector2:
+	sali=false
+	var a:=sotto(x0,z0,y)
+	var i:=rfi(x,z)
+	var to:=Vector2(x,z)
+	if a!=0:
+		var rm:Dictionary=rid[absi(a)]
+		var dx:float=x-rm.x
+		if rm.has("nicchia"):
+			var v:float=(z-rm.z0)*rm.s
+			if v<-.5: return to
+			var hw:float=rm.hw0-.25
+			return Vector2(rm.x+clampf(dx,-hw,hw),rm.z0+minf(v,.32)*rm.s)
+		var u:float=(z-rm.z0)*rm.dr
+		if u<=.05 and absf(dx)<.75: return to
+		var c:=Vector2(clampf(dx,-rm.w*.5+.30,rm.w*.5-.30),clampf(u,rm.L+.28,rm.L+rm.d-.30))
+		var s:=Vector2(clampf(dx,-.34,.34),clampf(u,-.6,rm.L+.35))
+		var p:=Vector2(dx,u)
+		var q:=c if c.distance_squared_to(p)<=s.distance_squared_to(p) else s
+		return Vector2(rm.x+q.x,rm.z0+q.y*rm.dr)
+	if i==0: return to
+	var r:Dictionary=rfs[i-1]
+	if r.get("gone",false) or y>r.und-.45 or not r.room.has("n"): return to
+	var rm:Dictionary=r.room
+	var dx:float=x-rm.x
+	if rm.has("nicchia"):
+		var v:float=(z-rm.z0)*rm.s
+		if v<-.5 or absf(dx)<=rm.hw0-.25: return to
+		if in_trench(x0,z0)==0: sali=true;return to
+		return Vector2(rm.x+clampf(dx,-rm.hw0+.25,rm.hw0-.25),z0) if absf(dx)<rm.hw0+.1 else Vector2(x0,z0)
+	var u:float=(z-rm.z0)*rm.dr
+	if u<=.05: return to
+	if in_trench(x0,z0)==0: sali=true;return to
+	# davanti alla porta ma di lato: si scivola verso il vano
+	if absf(dx)<=.36 and u<.9: return to
+	if absf(dx)<1.35 and u<.9: return Vector2(rm.x+move_toward(x0-rm.x,0.0,.05),z0)
+	return Vector2(x0,z0)
+# per dove passare quando la meta sta in un altro ambiente: prima la porta, poi il resto. null = strada libera
+func varco(x0:float,z0:float,y0:float,a:int,x:float,z:float,su:=false):
+	var b:=0 if su or rfi(x,z)==0 else sotto(x,z,h(x,z))
+	if a==b or a!=0 and rid[absi(a)].has("nicchia") or a==0 and rid[absi(b)].has("nicchia"): return null
+	if absi(a)==absi(b):
+		var rm:Dictionary=rid[absi(a)]
+		if absf(x0-rm.x)<.30: return Vector2(rm.x,z) if a<0 and (z0-rm.z0)*rm.dr<rm.L+.1 else null
+		return Vector2(rm.x,rm.z0+(rm.L+.32)*rm.dr) if a>0 else Vector2(rm.x,z)
+	if a!=0:
+		var rm:Dictionary=rid[absi(a)]
+		if a>0 and absf(x0-rm.x)>.30: return Vector2(rm.x,rm.z0+(rm.L+.32)*rm.dr)
+		return Vector2(rm.x,rm.z0-.9*rm.dr)
+	var rm:Dictionary=rid[absi(b)]
+	if rm.has("nicchia"): return null
+	var u:float=(z0-rm.z0)*rm.dr
+	if absf(x0-rm.x)<.32 and u>-1.6 and u<.2 and y0<rm.f0+.9: return Vector2(rm.x,rm.z0+(rm.L+.6)*rm.dr)
+	return Vector2(rm.x,rm.z0-.7*rm.dr)
+func _num(r:Dictionary)->void:
+	r.n=rid.size()+1
+	rid[r.n]=r
+	r.L=absf(r.z2-r.z0)
+	r.dr=signf(r.z2-r.z0) if r.z2!=r.z0 else r.s
+func _roof(x:float,z:float,hw:float,hd:float,und:float,top:float,main:bool,r:Dictionary)->void:
+	if rmask.is_empty(): rmask.resize(GX*GZ)
+	if rfs.size()>=254: return
+	rfs.append({"x":x,"z":z,"hw":hw,"hd":hd,"und":und,"top":top,"main":main,"hp":(4.6 if r.f0-r.f>1.0 else 2.7) if main else 1.6,"room":r})
+	for j in range(ceili((z-hd+200)*4),floori((z+hd+200)*4)+1): for i in range(ceili((x-hw+100)*4),floori((x+hw+100)*4)+1):
+		var o:=j*GX+i;if o>=0 and o<rmask.size() and (main or rmask[o]==0): rmask[o]=rfs.size()
+	if rbody==null:
+		rbody=StaticBody3D.new();rbody.collision_layer=1;rbody.collision_mask=0;add_child(rbody)
+	var c:=CollisionShape3D.new();var b:=BoxShape3D.new();var t:=top+(.42 if main else 0.0)
+	b.size=Vector3(hw*2-(.3 if main else 0.0),t-und,hd*2-(.3 if main else 0.0));c.shape=b;c.position=Vector3(x,(t+und)*.5,z);rbody.add_child(c);rfs[-1].col=c
+var rbody:StaticBody3D
+# il tetto cede: spariscono solaio, terra di riporto e collisioni. Restituisce le travi da far cadere
+func cave_in(i:int)->Array:
+	var r:Dictionary=rfs[i].room;var out:=[]
+	for q in rfs.size():
+		if rfs[q].room!=r or rfs[q].get("gone",false): continue
+		rfs[q].gone=true
+		if is_instance_valid(rfs[q].col): rfs[q].col.queue_free()
+		var f:Dictionary=rfs[q]
+		for j in range(maxi(0,floori((f.z-f.hd+200)*4)),mini(GZ-1,ceili((f.z+f.hd+200)*4))+1): for k in range(maxi(0,floori((f.x-f.hw+100)*4)),mini(GX-1,ceili((f.x+f.hw+100)*4))+1): if rmask[j*GX+k]==q+1: rmask[j*GX+k]=0
+	for t in r.get("tfs",[]): out.append(t)
+	for n in r.get("nod",[]): if is_instance_valid(n): n.queue_free()
+	tetti=tetti.filter(func(b):return absf(b.get_center().x-r.x)>3.2 or absf(b.get_center().z-r.z)>4.6)
+	r.erase("tfs");r.gone=true;_sink(r,false)
+	return out
+# fuori dal campo: rilievo lontano, con lo spiazzo della batteria
+var pad=null # [x, z, raggio, quota]
+func hx(x:float,z:float)->float:
+	if farh.is_empty(): return 0.0
+	var u:=clampf((x+1280)/16,0,159.99);var v:=clampf((z+1280)/16,0,159.99);var i:=int(u);var j:=int(v);u-=i;v-=j
+	var a:=lerpf(lerpf(farh[j*161+i],farh[j*161+i+1],u),lerpf(farh[(j+1)*161+i],farh[(j+1)*161+i+1],u),v)-1.1
+	if pad!=null:
+		var d:=Vector2(x-pad[0],z-pad[1]).length()
+		if d<pad[2]: a=lerpf(pad[3]+noise.get_noise_2d(x*.35,z*.35)*.10,a,smoothstep(pad[2]*.72,pad[2],d))
+	return a
 func normal(x:float,z:float)->Vector3: return Vector3(h(x-.2,z)-h(x+.2,z),.4,h(x,z-.2)-h(x,z+.2)).normalized()
 func in_trench(x:float,z:float)->int:
 	var i:=roundi((x+100.0)*4.0);var j:=roundi((z+200.0)*4.0);return 0 if i<0 or j<0 or i>=GX or j>=GZ else mask[j*GX+i]
@@ -103,27 +369,36 @@ func los(a:Vector3,b:Vector3,skip=null)->bool:
 			var r:Array=t.hit_ray(a,d/L,L)
 			if not r.is_empty() and r[0]<L-3.6: return false
 	if not blocks.is_empty() and box_ray(a,b)!=null: return false
-	d/=L;var t:=.5
+	d/=L;var t:=.5;var rm:=not rmask.is_empty()
 	while t<L-.4:
-		var p:=a+d*t;var c:=p.y-h(p.x,p.z);if c<0.0: return false
-		t+=clampf(c*.7,.28,2.2)
+		var p:=a+d*t
+		var k:=clampi(int((p.z+200.0)*4.0+.5),0,GZ-1)*GX+clampi(int((p.x+100.0)*4.0+.5),0,GX-1)
+		var c:=p.y-H[k]
+		if c<.9 or rm and rmask[k]!=0:
+			c=clr(p.x,p.z,p.y);if c<0.0: return false
+		t+=clampf(c*.7,.28 if L<60.0 else .5,2.2 if L<60.0 else 3.4)
 	return true
 # distanza a cui un raggio tocca il suolo, o -1
 func ground_ray(o:Vector3,d:Vector3,mx:float,drop:=7.6e-6)->float:
 	var g:=_terrain_ray(o,d,mx,drop);hitn=null;if blocks.is_empty(): return g
 	var L:=g if g>0 else mx;var r=box_ray(o,o+d*L);if r!=null: return o.distance_to(r)
 	hitn=null;return g
+# il raggio salta con passi larghi finche' e' lontano dal suolo; vicino guarda bene, ma un tiro radente non fa piu' mille controlli
 func _terrain_ray(o:Vector3,d:Vector3,mx:float,drop:float)->float:
-	var t:=.4;var pt:=0.0
+	var t:=.4;var pt:=0.0;var rm:=not rmask.is_empty()
 	while t<mx:
 		var x:=o.x+d.x*t;var z:=o.z+d.z*t;if absf(x)>99.5 or absf(z)>199.5: return -1.0
-		var c:=o.y+d.y*t-drop*t*t-h(x,z)
-		if c<0.0:
-			var a:=pt;var b:=t
-			for i in 5: var m:=(a+b)*.5;if o.y+d.y*m-drop*m*m<h(o.x+d.x*m,o.z+d.z*m): b=m
-			else: a=m
-			return b
-		pt=t;t+=clampf(c*.6,.3,3.0)
+		var y:=o.y+d.y*t-drop*t*t
+		var k:=int((z+200.0)*4.0+.5)*GX+int((x+100.0)*4.0+.5)
+		var c:=y-H[k]
+		if c<.9 or rm and rmask[k]!=0:
+			c=clr(x,z,y)
+			if c<0.0:
+				var a:=pt;var b:=t
+				for i in 6: var m:=(a+b)*.5;if clr(o.x+d.x*m,o.z+d.z*m,o.y+d.y*m-drop*m*m)<0: b=m
+				else: a=m
+				return b
+		pt=t;t+=clampf(c*.6,.3 if t<40.0 else (.5 if t<120.0 else .8),3.0+t*.02)
 	return -1.0
 # --- crateri
 func dig(x:float,z:float,R:float,dp:float)->Rect2i:
@@ -147,7 +422,10 @@ func crater(x:float,z:float,R:float,dp:float)->void:
 	for j in range(r.position.y,r.end.y): var a:=j*GX+r.position.x;var row:=_hv(a,r.size.x).to_byte_array();img.blit_rect(Image.create_from_data(r.size.x,1,false,Image.FORMAT_RF,row),Rect2i(0,0,r.size.x,1),Vector2i(r.position.x,j))
 	_retile(x,z,R)
 	stain(x,z,R*1.6,.75,0,.5);stain(x,z,R*.85,.6,0,.3);cut_wire(x,z,R*1.35)
+	pits(x,z,R)
 	_sweep(x,z,R)
+	loosen(x,z,R*1.9+1.8)
+	_unboard(x,z,R*1.2+.5)
 var moved:Array=[] # dove il suolo e' cambiato: corpi e rottami vicini vanno ricontrollati
 func _retile(x:float,z:float,R:float)->void:
 	moved.append(Vector3(x,z,R*2.0+.8))
@@ -155,8 +433,9 @@ func _retile(x:float,z:float,R:float)->void:
 	for a in range(floori((x-R*2+100)/TILE),floori((x+R*2+100)/TILE)+1): for b in range(floori((z-R*2+200)/TILE),floori((z+R*2+200)/TILE)+1):
 		var k:=Vector2i(a,b);if tiles.has(k): _tile_shape(k,tiles[k])
 # oggetti travolti: spariscono e, se vicini, ricompaiono come rottami
-func _sweep(x:float,z:float,R:float,L:Array=dyn)->void:
+func _sweep(x:float,z:float,R:float,L=null)->void:
 	var E:=R*1.9
+	if L==null: L=_vicini(x,z,E)
 	for m in L:
 		var bb:AABB=m.bb;if m.wr>0: bb=bb.grow(9.0)
 		if x<bb.position.x-E or x>bb.end.x+E or z<bb.position.z-E or z>bb.end.z+E: continue
@@ -164,33 +443,53 @@ func _sweep(x:float,z:float,R:float,L:Array=dyn)->void:
 		if m.wr>0:
 			_drain(m,x,z,E)
 			continue
+		var ch:=false
 		for i in P.size():
-			var p:=P[i];if p.y<-50: continue
+			var p:=P[i];if p.y<-50 or absf(p.x-x)>E or absf(p.z-z)>E: continue
 			var d:=Vector2(p.x-x,p.z-z).length()
 			if d<R*1.05*m.k:
-				var tf:Transform3D=m.mm.get_instance_transform(i)
-				if m.kind!="" and broken.size()<26 and randf()<.75: broken.append([m.kind,tf])
-				P[i]=Vector3(p.x,-99,p.z);tf.origin.y=-99;m.mm.set_instance_transform(i,tf)
+				var tf:Transform3D=it(m,i)
+				if m.kind!="" and broken.size()<26 and randf()<.75: broken.append(["plank" if m.kind=="asse" else m.kind,tf])
+				P[i]=Vector3(p.x,-99,p.z);tf.origin.y=-99;si(m,i,tf);ch=true
 			elif d<E:
 				var gy:=h(p.x,p.z)
-				if m.settle or p.y>gy+.12:
-					var tf:Transform3D=m.mm.get_instance_transform(i)
-					tf.origin.y=gy+(0.0 if m.settle else minf(.12,p.y-gy)*.2)
-					P[i]=tf.origin
-					m.mm.set_instance_transform(i,tf)
-		m.p=P
+				# il resto lo decide loosen(), guardando se ha ancora un appoggio
+				if m.settle:
+					var tf:Transform3D=it(m,i)
+					tf.origin.y=gy
+					P[i]=tf.origin;ch=true
+					si(m,i,tf)
+		if ch: m.p=P
 # l'acqua si abbassa fino al punto piu' basso del bordo: niente dischi a mezz'aria
 # gruppi di oggetti entro r metri: chi passa di continuo cerca solo fra questi
+# i gruppi sono migliaia: un reticolo di sedici metri dice subito quali toccano un punto
+var dgr:={}
+func _segna(m:Dictionary)->void:
+	var bb:AABB=m.bb;if m.wr>0: bb=bb.grow(9.0)
+	for a in range(floori(bb.position.x/16.0),floori(bb.end.x/16.0)+1): for b in range(floori(bb.position.z/16.0),floori(bb.end.z/16.0)+1):
+		var k:=Vector2i(a,b);if not dgr.has(k): dgr[k]=[]
+		if not dgr[k].any(func(q):return is_same(q,m)): dgr[k].append(m)
+func _vicini(x:float,z:float,r:float)->Array:
+	if dgr.is_empty(): for m in dyn: _segna(m)
+	var o:=[]
+	var a0:=floori((x-r)/16.0);var a1:=floori((x+r)/16.0);var b0:=floori((z-r)/16.0);var b1:=floori((z+r)/16.0)
+	if a0==a1 and b0==b1: return dgr.get(Vector2i(a0,b0),[])
+	var v:={}
+	for a in range(a0,a1+1): for b in range(b0,b1+1):
+		for m in dgr.get(Vector2i(a,b),[]):
+			var i:int=m.nn.get_instance_id() if is_instance_valid(m.nn) else 0
+			if not v.has(i): v[i]=true;o.append(m)
+	return o
 func near_dyn(x:float,z:float,r:float)->Array:
 	var o:=[]
-	for m in dyn:
+	for m in _vicini(x,z,r):
 		var bb:AABB=m.bb
 		if x>bb.position.x-r and x<bb.end.x+r and z>bb.position.z-r and z<bb.end.z+r:
 			o.append(m)
 	return o
 func _drain(m:Dictionary,x:float,z:float,E:float)->void:
 	for i in m.p.size():
-		var t:Transform3D=m.mm.get_instance_transform(i)
+		var t:Transform3D=it(m,i)
 		if t.origin.y<-50: continue
 		var r:float=m.wr*t.basis.x.length()
 		if Vector2(t.origin.x-x,t.origin.z-z).length()>r+E: continue
@@ -202,7 +501,23 @@ func _drain(m:Dictionary,x:float,z:float,E:float)->void:
 		q.y=y if y>h(q.x,q.z)-.9 else -99.0
 		t.origin=q
 		m.p[i]=q
-		m.mm.set_instance_transform(i,t)
+		si(m,i,t)
+		if m.pi+i<pools.size(): pools[m.pi+i][3]=q.y
+var pgr:={}
+func acqua(x:float,z:float)->float:
+	if pools.is_empty(): return -1e9
+	if pgr.is_empty():
+		for i in pools.size():
+			var q=pools[i]
+			for a in range(floori((q[0]-q[2])/4.0),floori((q[0]+q[2])/4.0)+1): for b in range(floori((q[1]-q[2])/4.0),floori((q[1]+q[2])/4.0)+1):
+				var k:=Vector2i(a,b);if not pgr.has(k): pgr[k]=PackedInt32Array()
+				pgr[k].append(i)
+	var o:=-1e9
+	for i in pgr.get(Vector2i(floori(x/4.0),floori(z/4.0)),PackedInt32Array()):
+		var q=pools[i]
+		if q[3]>o and (q[0]-x)*(q[0]-x)+(q[1]-z)*(q[1]-z)<q[2]*q[2]*.92: o=q[3]
+	# il velo piu' sottile di due dita e' fango bagnato: non fa ne' schizzi ne' cerchi
+	return o if o>h(x,z)+.030 else -1e9
 func cut_wire(x:float,z:float,r:float)->void:
 	var hit:=false
 	for w in wires: if absf(x-w[0])<w[2]+r and absf(z-w[1])<w[3]+r: hit=true;break
@@ -296,8 +611,8 @@ func _geo(i:int)->ArrayMesh:
 	if g.u!=null: var st:=SurfaceTool.new();st.create_from(m,0);st.generate_tangents();m=st.commit()
 	return m
 func _mat(d:Dictionary,kind:String)->Material:
-	if d.r<.1: var w:=ShaderMaterial.new();w.shader=shd("water",Q.i>1);w.set_shader_parameter("splat",vp.get_texture());w.set_shader_parameter("hmap",hmap);w.set_shader_parameter("det",1 if Q.i>1 else 0);w.set_shader_parameter("sky",Vector3(Color(sc.look.fog).r,Color(sc.look.fog).g,Color(sc.look.fog).b)*1.1);w.set_shader_parameter("rain",1.0 if sc.get("weather","")=="drizzle" else 0.0);return w
-	var m:=ShaderMaterial.new();var n:String=d.map;m.set_shader_parameter("hmap",hmap);_kind(m,{"wattle":1,"bag":2,"plank":3,"iron":4}.get(kind,0))
+	if d.r<.1: var w:=ShaderMaterial.new();w.shader=shd("water",Q.i>1);w.set_shader_parameter("splat",vp.get_texture());w.set_shader_parameter("hmap",hmap);w.set_shader_parameter("det",1 if Q.i>1 else 0);w.set_shader_parameter("sky",Vector3(Color(sc.look.fog).r,Color(sc.look.fog).g,Color(sc.look.fog).b)*1.1);w.set_shader_parameter("rain",1.0 if sc.get("weather","")=="drizzle" else 0.0);acque.append(w);return w
+	var m:=ShaderMaterial.new();var n:String=d.map;m.set_shader_parameter("hmap",hmap);_kind(m,{"wattle":1,"bag":2,"plank":3,"iron":4,"box":7}.get(kind,0))
 	if kind=="wattle": n="bark_brown_02"
 	m.set_shader_parameter("tint",Vector3(d.c[0],d.c[1],d.c[2]));m.set_shader_parameter("flat_tex",n=="");m.set_shader_parameter("metal",d.m);m.set_shader_parameter("wet",clampf(sc.ground.wet,0,.8));m.set_shader_parameter("snow",sc.ground.snow*1.6 if kind!="duck" else 0.0);var mc:=Color(sc.ground.mud).srgb_to_linear();m.set_shader_parameter("mud",Vector3(mc.r,mc.g,mc.b)*.55);m.set_shader_parameter("dirt",.55 if kind=="duck" else .34);m.set_shader_parameter("rep",Vector2.ONE*d.rep)
 	if kind=="wattle": m.set_shader_parameter("tint",Vector3(1.05,.92,.74));m.set_shader_parameter("dirt",.30)
@@ -316,7 +631,29 @@ func _multi(mesh:Mesh,mat:Material,buf:PackedFloat32Array,n:int,o:Dictionary)->M
 			for c in by: r=_multi1(mesh,mat,by[c],by[c].size()/12,o)
 			return r
 	return _multi1(mesh,mat,buf,n,o)
+# i modelli costruiti qui nascevano con un solo livello di dettaglio: sacchi e graticci a cento metri costavano quanto quelli
+# a portata di mano. Si preparano le versioni leggere, che il motore sceglie da solo secondo quanto l'oggetto appare grande
+var lodc:={}
+func _livelli(me:Mesh)->Mesh:
+	if not me is ArrayMesh or me.resource_path!="": return me
+	if lodc.has(me): return lodc[me]
+	lodc[me]=me
+	var im:=ImporterMesh.new();var tri:=0
+	for i in me.get_surface_count():
+		if (me as ArrayMesh).surface_get_primitive_type(i)!=Mesh.PRIMITIVE_TRIANGLES: return me
+		var a:=me.surface_get_arrays(i)
+		if a[Mesh.ARRAY_INDEX]==null or a[Mesh.ARRAY_INDEX].is_empty():
+			var st:=SurfaceTool.new();st.create_from(me,i);st.index();a=st.commit_to_arrays()
+		tri+=a[Mesh.ARRAY_INDEX].size()/3
+		im.add_surface(Mesh.PRIMITIVE_TRIANGLES,a,[],{},me.surface_get_material(i),"")
+	if tri<60: return me
+	im.generate_lods(60.0,25.0,[])
+	var m:=im.get_mesh()
+	if m==null or m.get_surface_count()!=me.get_surface_count(): return me
+	lodc[me]=m
+	return m
 func _multi1(mesh:Mesh,mat:Material,buf:PackedFloat32Array,n:int,o:Dictionary)->MultiMesh:
+	mesh=_livelli(mesh)
 	var mm:=MultiMesh.new();mm.transform_format=MultiMesh.TRANSFORM_3D;mm.mesh=mesh;mm.instance_count=n;mm.buffer=buf;var i:=MultiMeshInstance3D.new();i.multimesh=mm;if mat: i.material_override=mat
 	i.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if o.cast else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if o.far>0 and o.far<150: i.visibility_range_end=o.far*Q.lod+48
@@ -324,17 +661,42 @@ func _multi1(mesh:Mesh,mat:Material,buf:PackedFloat32Array,n:int,o:Dictionary)->
 	if o.dyn:
 		var P:=PackedVector3Array();var bb:=AABB(Vector3(buf[3],buf[7],buf[11]),Vector3.ZERO)
 		for k in n: var p:=Vector3(buf[k*12+3],buf[k*12+7],buf[k*12+11]);P.append(p);bb=bb.expand(p)
-		dyn.append({"mm":mm,"p":P,"bb":bb,"k":o.k,"kind":o.kind,"settle":o.settle,"wr":mesh.get_aabb().size.x*.5 if mat is ShaderMaterial and (mat as ShaderMaterial).shader==shd("water",Q.i>1) else 0.0})
+		dyn.append({"nn":i,"buf":buf,"mm":mm,"p":P,"bb":bb,"k":o.k,"kind":o.kind,"settle":o.settle,"terra":o.get("terra",false),"pi":pools.size(),"riv":o.get("riv",false),"wr":mesh.get_aabb().size.x*.5 if mat is ShaderMaterial and (mat as ShaderMaterial).shader==shd("water",Q.i>1) else 0.0})
+		if not dgr.is_empty(): _segna(dyn[-1])
 		if dyn[-1].wr>0:
 			for k in n:
 				pools.append([buf[k*12+3],buf[k*12+11],dyn[-1].wr*Vector3(buf[k*12],buf[k*12+4],buf[k*12+8]).length(),buf[k*12+7]])
 	return mm
+# il vetro del modello usa una trasparenza che il motore non legge e restava bianco: vetro verde scuro ed etichette ingiallite
+static func _bottles(m:Mesh)->void:
+	for i in m.get_surface_count():
+		var o:=m.surface_get_material(i)
+		var k:String=o.resource_name if o else ""
+		if k=="vetro" or k=="carta" or k.contains("cork"): continue
+		var s:=StandardMaterial3D.new()
+		var g:=k.contains("glass") or k.contains("wine_red")
+		s.resource_name="vetro" if g else "carta"
+		s.albedo_color=Color(.020,.034,.014) if g else Color(.40,.34,.24)
+		s.roughness=.14 if g else .9
+		s.metallic_specular=.55 if g else .3
+		m.surface_set_material(i,s)
+static var txc:={} # texture di sangue e carne: sempre pronte, mai rilette dal disco in battaglia
+static func tx(n:String)->Texture2D:
+	if not txc.has(n): txc[n]=load("res://tex/"+n)
+	return txc[n]
+static var scc:={} # scene dei modelli, tenute in memoria: senza, ogni fucile o elmo veniva riletto dal disco
+static func scn(n:String)->PackedScene:
+	if not scc.has(n): scc[n]=load("res://models/%s.glb"%n)
+	return scc[n]
+static var mmc:={} # modelli gia' letti: riaprire il file a ogni pezzo di carne fermava il gioco
 static func model_mesh(n:String)->Array: # [mesh, trasformata]
-	var s:Node=load("res://models/%s.glb"%n).instantiate();var out:=[]
+	if mmc.has(n): return mmc[n]
+	var s:Node=World.scn(n).instantiate();var out:=[]
 	for m:MeshInstance3D in s.find_children("*","MeshInstance3D",true,false):
 		var t:=Transform3D();var q:Node=m;while q!=null and q is Node3D: t=q.transform*t;q=q.get_parent()
+		if n=="wine_bottles_01": _bottles(m.mesh)
 		out.append([m.mesh,t])
-	s.free();return out
+	s.free();mmc[n]=out;return out
 # albero abbattuto dalle granate: parte dal tronco semplice e ne tiene altezza, spessore e pendenza,
 # poi aggiunge radici, corteccia gonfia, schegge di legno vivo sulla rottura e rami spezzati. UV2.x = legno nudo
 func _snag(src:ArrayMesh)->ArrayMesh:
@@ -594,43 +956,129 @@ func _props()->void:
 				if meshes.has("wattle"): me=meshes["wattle"]
 				else: me=_wattle()
 				_kind(ma,6)
+			if kind=="plank": var ab:=me.get_aabb();ma.set_shader_parameter("dim",ab.size);ma.set_shader_parameter("cen",ab.get_center())
 			mk[key]=[me,ma];if kind!="": meshes[kind]=me;mats_kind[kind]=ma
-		_multi(mk[key][0],mk[key][1],_slice(i.x).to_float32_array(),i.n,i)
+		var ib:=_slice(i.x).to_float32_array()
+		if sc.has("rov"): ib=_girt(ib)
+		if kind=="" and String(i.mat.map).begins_with("bark"):
+			# nessun tronco puo' stare dove e' scavato un ricovero o il posto del comandante
+			for k in i.n:
+				var tx:=ib[k*12+3];var tz:=ib[k*12+11]
+				for ro in rooms:
+					if absf(tx-ro.x)<ro.w*.5+.7 and tz>minf(ro.z0,ro.z-ro.d*.5)-.7 and tz<maxf(ro.z0,ro.z+ro.d*.5)+.7:
+						for q in [0,1,2,4,5,6,8,9,10]: ib[k*12+q]=0.0
+						break
+		_multi(mk[key][0],mk[key][1],ib,i.n,i)
 	for m in J.models:
 		if m.m=="ammo_box" or m.m=="hatchet" or true:
 			var b:=_slice(m.x).to_float32_array()
+			if sc.has("rov"): b=_girt(b)
 			# niente radici o tronchi dentro gli ambienti
 			if String(m.m).begins_with("root") or String(m.m).begins_with("tree") or String(m.m).begins_with("dead"):
 				for q in m.n:
 					if roofed(b[q*12+3],b[q*12+11]): b[q*12+7]=-99.0
 			for e in model_mesh(m.m):
-				var mm:=_multi(e[0],null,b,m.n,{"cast":true,"far":120,"dyn":true,"k":1.0,"kind":"","settle":0})
-				if not e[1].is_equal_approx(Transform3D()): for k in m.n: mm.set_instance_transform(k,mm.get_instance_transform(k)*e[1])
+				var b2:=b
+				if not e[1].is_equal_approx(Transform3D()):
+					b2=PackedFloat32Array()
+					for k in m.n: b2.append_array(_row(_unrow(b,k)*e[1]))
+				_multi(e[0],null,b2,m.n,{"cast":true,"far":120,"dyn":true,"k":1.0,"kind":"","settle":0})
 	for m in J.get("mounds",[]): var i:=MeshInstance3D.new();i.mesh=_geo(m.g);i.material_override=_mat(m.mat,"");i.position=Vector3(m.p[0],m.p[1],m.p[2]);add_child(i)
-	var wm:=_mat({"map":"weathered_planks","c":[1.6,1.4,1.1],"r":1,"m":0,"rep":1},"")
-	for s in J.signs:
-		var i:=MeshInstance3D.new();var b:=BoxMesh.new();b.size=Vector3(.95,.21,.03);i.mesh=b;i.material_override=wm;i.position=Vector3(s.x,s.y,s.z);i.rotation=Vector3(0,s.r,rnd(-.04,.04));add_child(i)
-		var l:=Label3D.new();l.text=s.t;l.font_size=60;l.pixel_size=.0017;l.outline_size=0;l.modulate=Color(.05,.035,.02);l.shaded=true;l.position.z=.017;l.width=520;i.add_child(l)
-	# oggetti in piu' lungo le trincee: vita quotidiana fra un assalto e l'altro
-	var put:=func(n:String,c:int,sc2:float,ks:Array,off:float):
-		var es:=model_mesh(n);var tf:Array[Transform3D]=[]
-		for i in c:
-			var q:Vector3=nodes[randi()%nodes.size()];if not int(q.y) in ks: continue
-			var a:=randf()*6.28;var p:=Vector3(q.x+cos(a)*off,0,q.z+sin(a)*off);if h(p.x,p.z)>h(q.x,q.z)+.25: continue
-			p.y=h(p.x,p.z);tf.append(Transform3D(Basis(Vector3.UP,randf()*6.28).scaled(Vector3.ONE*sc2),p))
-		for e in es:
-			if tf.is_empty(): continue
-			var b:=PackedFloat32Array();for t in tf: var u:Transform3D=t*e[1];b.append_array([u.basis.x.x,u.basis.y.x,u.basis.z.x,u.origin.x,u.basis.x.y,u.basis.y.y,u.basis.z.y,u.origin.y,u.basis.x.z,u.basis.y.z,u.basis.z.z,u.origin.z])
-			_multi(e[0],null,b,tf.size(),{"cast":true,"far":55,"dyn":true,"k":1.0,"kind":"","settle":0})
-	for e in [["wine_bottles_01",60,1.0,[1,-1,2,-2,6],.6],["can_rusted",130,.8,[1,-1,2,-2,5,6],.6],["wooden_bucket_01",40,.75,[1,-1,2,-2],.65],["folding_wooden_stool",26,.8,[2,-2,6],.6],["shovel",50,1.6,[1,-1,2,-2,5],.62],["picke_dirty_01",26,.9,[1,-1,2,-2],.6],["rubber_boots",20,.8,[2,-2,6],.6],["old_military_crate",36,.7,[1,-1,2,-2],.62],["pouch",50,1.6,[1,-1,2,-2],.5],["street_rat",70,1.7,[1,-1,2,-2,5],.5],["corpse",9,.9,[2,-2],.25]]: put.call(e[0],e[1],e[2],e[3],e[4])
+	# oggetti in piu' lungo le trincee: vita quotidiana fra un assalto e l'altro. Sempre addossati alla parete, mai nel passaggio
+	for e in [["wine_bottles_01",60,1.0,[1,-1,2,-2,6]],["can_rusted",130,.8,[1,-1,2,-2,5,6]],["wooden_bucket_01",40,.75,[1,-1,2,-2]],["folding_wooden_stool",26,.8,[2,-2,6]],["shovel",50,1.6,[1,-1,2,-2,5]],["picke_dirty_01",26,.9,[1,-1,2,-2]],["rubber_boots",20,.8,[2,-2,6]],["old_military_crate",36,.7,[1,-1,2,-2]],["pouch",50,1.6,[1,-1,2,-2]],["street_rat",70,1.7,[1,-1,2,-2,5]],["corpse",9,.9,[2,-2]]]: _lungo(e[0],e[1],e[2],e[3])
+# parete piu' vicina a un punto del passaggio: [direzione, distanza, larghezza libera]
+func _parete(x:float,z:float)->Array:
+	var f:=h(x,z);var D:=[]
+	for i in 16:
+		var u:=Vector2.from_angle(i*TAU/16);var d:=.2
+		while d<2.4 and in_trench(x+u.x*d,z+u.y*d)>0 and h(x+u.x*d,z+u.y*d)<f+.45: d+=.1
+		D.append(d)
+	var b:=0
+	for i in 16: if D[i]+D[(i+1)%16]*.2+D[(i+15)%16]*.2<D[b]+D[(b+1)%16]*.2+D[(b+15)%16]*.2: b=i
+	return [Vector2.from_angle(b*TAU/16),D[b],D[b]+D[(b+8)%16]]
+func _libero(x:float,z:float)->bool: # niente ingombri davanti a porte, nicchie, scale e mitragliatrici
+	for r in rooms: if absf(r.x-x)<1.5 and absf(r.z0-z)<2.4: return false
+	for r in J.get("nic",[]): if absf(r.x-x)<float(r.hw)+.5 and absf(r.z-z)<2.0: return false
+	for l in ladders: if absf(l[0]-x)<1.3 and absf(l[1]-z)<1.8: return false
+	for k in mgx: for e in mgx[k]: if absf(e-x)<2.4 and absf(tc(e,int(k))-z)<2.4: return false
+	return true
+func near_links(i:int)->Array: # punti di percorso collegati, ognuno una volta sola
+	var o:=[];var a:=nodes[i];var kx:=floori(a.x/4);var kz:=floori(a.z/4)
+	for x in range(-1,2): for z in range(-1,2):
+		for j:int in grid.get(Vector2i(kx+x,kz+z),[]): if j>i and step_to(i,j)==j: o.append(j)
+	return o
+# distanza dall'asse dei passaggi: i tratti fra punti di percorso collegati
+func _asse(x:float,z:float)->float:
+	var P:=Vector2(x,z);var L:=[];var m:=9.0
+	for kx in range(-1,2): for kz in range(-1,2): L.append_array(grid.get(Vector2i(floori(x/4)+kx,floori(z/4)+kz),[]))
+	for i in L: for j in L: if j>i and step_to(i,j)==j: m=minf(m,Geometry2D.get_closest_point_to_segment(P,Vector2(nodes[i].x,nodes[i].z),Vector2(nodes[j].x,nodes[j].z)).distance_to(P))
+	return m
+# toglie cio' che il generatore ha lasciato in mezzo al passaggio: sacchi caduti, casse, ceppi, travi all'altezza del viso
+func _sgombera()->void:
+	var via:=[]
+	for m in dyn:
+		if m.wr>0 or m.settle or not m.kind in ["","bag","log","strut","post"]: continue
+		var bb:AABB=m.mm.mesh.get_aabb()
+		if bb.size.is_equal_approx(Vector3.ONE) or m.mm.mesh==_tr or m.mm.mesh==lodc.get(_tr): continue
+		var file:String=m.mm.mesh.resource_path.get_slice("::",0)
+		for i in m.p.size():
+			var p:Vector3=m.p[i]
+			if p.y<-50 or in_trench(p.x,p.z)==0: continue
+			var B:AABB=it(m,i)*bb;var c:=B.get_center();var f:=h(c.x,c.z)
+			if B.end.y<f+.16 or B.position.y>f+1.55 or sotto(c.x,c.z,f+.1)!=0 or bar_near(c.x,c.z,2.0)!=null: continue
+			if _asse(c.x,c.z)>.36: continue
+			via.append([file,c]);m.p[i].y=-99.0;si(m,i,Transform3D(Basis(),Vector3(p.x,-99,p.z)))
+	for v in via:
+		if v[0]=="": continue
+		for m in dyn:
+			if m.kind!="" or m.mm.mesh.resource_path.get_slice("::",0)!=v[0]: continue
+			for i in m.p.size():
+				if m.p[i].y>-50 and Vector2(m.p[i].x-v[1].x,m.p[i].z-v[1].z).length()<.75: m.p[i].y=-99.0;si(m,i,Transform3D(Basis(),Vector3(m.p[i].x,-99,m.p[i].z)))
+func _lungo(n:String,c:int,k:float,ks:Array)->void:
+	var es:=model_mesh(n);var B:AABB=es[0][1]*es[0][0].get_aabb()
+	for e in es: B=B.merge(e[1]*e[0].get_aabb())
+	var R:=Basis() # orientamento di riposo: lato lungo lungo la parete, attrezzi in piedi appoggiati
+	var lean:=0.0
+	if n=="corpse": R=Basis(Vector3.UP,PI/2)
+	elif n=="shovel":
+		var P:PackedVector3Array=es[0][0].surface_get_arrays(0)[0];var q:=0.0
+		for p in P: q+=p.x*p.y
+		R=Basis(Vector3.BACK,(PI/2-atan2(B.size.y,B.size.x))*signf(q)+(PI if randf()<.5 else 0.0));lean=.20
+	elif n=="picke_dirty_01": lean=.17
+	if lean>0: R=Basis(Vector3.RIGHT,-lean)*R
+	B=Transform3D(R*Basis.from_scale(Vector3.ONE*k),Vector3.ZERO)*B
+	var tf:Array[Transform3D]=[];var tr2:=0
+	while tf.size()<c/2 and tr2<c*3:
+		tr2+=1
+		var q:Vector3=nodes[randi()%nodes.size()];if not int(q.y) in ks or not _libero(q.x,q.z): continue
+		var W2:=_parete(q.x,q.z);var u:Vector2=W2[0]
+		# deve restare libera la fascia centrale, larga come un uomo carico
+		if W2[1]>1.9 or W2[1]-.10-B.size.z<.36 or W2[2]<1.25: continue
+		# la spalliera guarda il passaggio: z locale verso il centro
+		var Y:=Basis(Vector3(-u.y,0,u.x),Vector3.UP,Vector3(-u.x,0,-u.y));if Y.determinant()<0: Y.x=-Y.x
+		var c0:Vector3=Vector3(q.x,0,q.z)+Vector3(u.x,0,u.y)*(W2[1]-.10-B.size.z*.5)
+		if _asse(c0.x,c0.z)<B.size.z*.5+.36: continue
+		if in_trench(c0.x,c0.z)==0 or absf(h(c0.x,c0.z)-h(q.x,q.z))>.25 or tf.any(func(t):return Vector2(t.origin.x-c0.x,t.origin.z-c0.z).length()<1.2): continue
+		c0.y=h(c0.x,c0.z)-B.position.y-(.02 if lean==0 else .05)
+		var ce:=B.get_center();ce.y=0
+		tf.append(Transform3D(Y*R*Basis.from_scale(Vector3.ONE*k),c0-Y*ce))
+	for e in es:
+		if tf.is_empty(): continue
+		var b:=PackedFloat32Array();for t in tf: b.append_array(_row(t*e[1]))
+		_multi(e[0],null,b,tf.size(),{"cast":true,"far":55,"dyn":true,"k":1.0,"kind":"","settle":0})
 func _wire()->void:
 	wmat=ShaderMaterial.new();wmat.shader=load("res://shaders/wire.gdshader");var V:=_slice(J.wire).to_float32_array();var by:={}
+	if sc.has("rov"):
+		for i in range(0,V.size(),3): V[i]=-V[i];V[i+2]=-V[i+2]
 	for i in range(0,V.size(),6):
 		var k:=Vector2i(floori(V[i]/25),floori(V[i+2]/25));if not by.has(k): by[k]=[PackedVector3Array(),PackedVector3Array(),PackedVector2Array(),PackedInt32Array()]
 		var a:=Vector3(V[i],V[i+1],V[i+2]);var b:=Vector3(V[i+3],V[i+4],V[i+5]);var d:=(b-a).normalized();var q:Array=by[k];var o:int=q[0].size();q[0].append_array([a,a,b,b]);q[1].append_array([d,d,d,d]);q[2].append_array([Vector2(0,0),Vector2(1,0),Vector2(0,1),Vector2(1,1)]);q[3].append_array([o,o+1,o+2,o+1,o+3,o+2])
 	for k in by: var a:=[];a.resize(Mesh.ARRAY_MAX);a[Mesh.ARRAY_VERTEX]=by[k][0];a[Mesh.ARRAY_NORMAL]=by[k][1];a[Mesh.ARRAY_TEX_UV]=by[k][2];a[Mesh.ARRAY_INDEX]=by[k][3];var m:=ArrayMesh.new();m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,a);var i:=MeshInstance3D.new();i.mesh=m;i.material_override=wmat;i.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;i.visibility_range_end=130;add_child(i)
+var farh:PackedFloat32Array # rilievo oltre il campo, un punto ogni 16 metri
 func _far()->void:
-	var F:=_slice(J.far).to_float32_array();var P:=PackedVector3Array();var N:=PackedVector3Array();var U:=PackedVector2Array();var I:=PackedInt32Array()
+	var F:=_slice(J.far).to_float32_array()
+	if sc.has("rov"): F.reverse()
+	farh=F;var P:=PackedVector3Array();var N:=PackedVector3Array();var U:=PackedVector2Array();var I:=PackedInt32Array()
 	for j in 161: for i in 161:
 		var x:=i*16.0-1280;var z:=j*16.0-1280;var ins:=absf(x)<96 and absf(z)<196;P.append(Vector3(x,F[j*161+i]-(9.0 if ins else 1.1),z));U.append(Vector2(x,z)*.09);var a:=F[j*161+maxi(0,i-1)]-F[j*161+mini(160,i+1)];var b:=F[maxi(0,j-1)*161+i]-F[mini(160,j+1)*161+i];N.append(Vector3(a,32,b).normalized())
 	for j in 160: for i in 160: var a:=j*161+i;I.append_array([a,a+1,a+161,a+1,a+162,a+161])
@@ -681,7 +1129,7 @@ func _tuft(nb:int,ns:int,lw:float,sz:float,ears:int)->ArrayMesh:
 					V.append(p+side*e)
 					N.append((nn+Vector3(c,0,-sn)*e*.5).normalized())
 					U.append(Vector2(t,kind))
-					U2.append(Vector2(id,0))
+					U2.append(Vector2(id,e))
 				if k<ns-1: I.append_array([o+k*2,o+k*2+1,o+k*2+2,o+k*2+1,o+k*2+3,o+k*2+2])
 				else: I.append_array([o+k*2,o+k*2+1,o+k*2+2])
 	var a:=[]
@@ -696,6 +1144,7 @@ func _poppy()->ArrayMesh:
 	var U:=PackedVector2Array()
 	var U2:=PackedVector2Array()
 	var I:=PackedInt32Array()
+	var cn:=[]
 	for f in 3:
 		var x:=rnd(-.15,.15)
 		var z:=rnd(-.15,.15)
@@ -704,21 +1153,31 @@ func _poppy()->ArrayMesh:
 		V.append_array([Vector3(x-.004,0,z),Vector3(x+.004,0,z),Vector3(x,y,z)])
 		U.append_array([Vector2(0,0),Vector2(0,0),Vector2(1,0)])
 		I.append_array([o,o+1,o+2])
-		# corolla a coppa: quattro petali larghi, sovrapposti, con l'orlo ondulato
+		# corolla a coppa: quattro petali larghi e sovrapposti, fondo scuro, orlo ondulato
+		var o2:=V.size()
 		for k in 4:
 			var a:=k*TAU/4+f
 			var q:=V.size()
-			V.append(Vector3(x,y-.004,z))
+			var up:=.006*(k%2)
+			V.append(Vector3(x,y-.003,z))
 			U.append(Vector2(0,1))
+			for e in 3:
+				var b:=a+(e-1)*.62
+				V.append(Vector3(x+cos(b)*.020,y+.010+up,z+sin(b)*.020))
+				U.append(Vector2(.45,1))
 			for e in 4:
-				var b:=a+(e-1.5)*.62
-				var r:=.021+.003*(e%2)
-				V.append(Vector3(x+cos(b)*r,y+.030+.007*(e%2)+.005*(k%2),z+sin(b)*r))
+				var b:=a+(e-1.5)*.60
+				var r:=.030+.005*(e%2)
+				V.append(Vector3(x+cos(b)*r,y+.026+up+.007*(e%2),z+sin(b)*r))
 				U.append(Vector2(1,1))
-			I.append_array([q,q+1,q+2,q,q+2,q+3,q,q+3,q+4])
+			I.append_array([q,q+1,q+2,q,q+2,q+3,q+1,q+4,q+5,q+1,q+5,q+2,q+2,q+5,q+6,q+2,q+6,q+3,q+3,q+6,q+7])
+		cn.append([o2,V.size(),Vector3(x,y,z)])
 	for i in V.size():
 		N.append(Vector3.UP)
-		U2.append(Vector2.ZERO)
+		U2.append(Vector2(i%7*.14,0))
+	for c in cn: for i in range(c[0],c[1]):
+		N[i]=(V[i]-c[2]+Vector3(0,.02,0)).normalized()
+		U2[i]=Vector2(c[2].x*3.0+.5,0)
 	var a:=[]
 	a.resize(Mesh.ARRAY_MAX)
 	a[Mesh.ARRAY_VERTEX]=V;a[Mesh.ARRAY_NORMAL]=N;a[Mesh.ARRAY_TEX_UV]=U;a[Mesh.ARRAY_TEX_UV2]=U2;a[Mesh.ARRAY_INDEX]=I
@@ -736,14 +1195,15 @@ func _carpet(g:ShaderMaterial,ms:Array,count:int,S:float,n:int,lodd:Array)->void
 func _gmat(sh:String,ps:Array)->ShaderMaterial:
 	var g:=ShaderMaterial.new()
 	g.shader=load("res://shaders/%s.gdshader"%sh)
-	for e in [["hmap",hmap],["splat",vp.get_texture()],["grass",sc.ground.grass]]+ps: g.set_shader_parameter(e[0],e[1])
+	for e in [["hmap",hmap],["splat",vp.get_texture()],["grass",sc.ground.grass],["pit",ptex]]+ps: g.set_shader_parameter(e[0],e[1])
 	return g
 func _grass()->void:
+	# un po' piu' rada di prima: campi calpestati e bombardati, e si vede meglio chi striscia
 	var hi:bool=Q.i>1
-	if hi: _carpet(_gmat("grass",[]),[_tuft(22,4,.0056,1.0,3),_tuft(12,2,.0084,1.0,2),_tuft(9,1,.0125,1.0,0)],int(Q.grass*1.3),46.0,8,[7.5,14.0])
-	else: _carpet(_gmat("grass",[]),[_tuft(11,2,.0080,1.0,2),_tuft(8,1,.0135,1.0,0)],int(Q.grass),46.0,8,[11.0])
+	if hi: _carpet(_gmat("grass",[]),[_tuft(22,4,.0052,1.0,3),_tuft(12,2,.0084,1.0,2),_tuft(9,1,.0125,1.0,0)],int(Q.grass*1.08),46.0,8,[7.5,14.0])
+	else: _carpet(_gmat("grass",[]),[_tuft(11,2,.0080,1.0,2),_tuft(8,1,.0135,1.0,0)],int(Q.grass*.84),46.0,8,[11.0])
 	# strato largo: comincia dove quello fitto si dirada
-	_carpet(_gmat("grass",[["inner",9.0]]),[_tuft(9,2,.021,1.9,1),_tuft(9,1,.036,2.1,0)],int(Q.grass*.8),120.0,14,[26.0])
+	_carpet(_gmat("grass",[["inner",9.0]]),[_tuft(9,2,.021,1.9,1),_tuft(9,1,.036,2.1,0)],int(Q.grass*.68),120.0,14,[26.0])
 	if sc.ground.poppy: _carpet(_gmat("grass",[["poppy",true]]),[_poppy()],int(Q.grass/9),46.0,6,[])
 # sacco pieno: piu' alto e panciuto del modello, con il fondo piatto
 func _plump(b:Mesh)->ArrayMesh:
@@ -768,6 +1228,23 @@ func _unreveal(x:float,z:float,R:float)->void:
 	for j in range(maxi(0,floori((z-R+200)*4)),mini(GZ-1,ceili((z+R+200)*4))+1):
 		for i in range(maxi(0,floori((x-R+100)*4)),mini(GX-1,ceili((x+R+100)*4))+1):
 			if Vector2(i*CELL-100-x,j*CELL-200-z).length()<R: V[j*GX+i]=0.0
+# sotto un tetto il rilievo si abbassa solo per l'occhio: niente spunzoni di terra che bucano le pareti
+func _sinkr(x0:float,x1:float,z0:float,z1:float,y:float,on:bool)->Rect2i:
+	var i0:=clampi(ceili((minf(x0,x1)+100)*4),0,GX-1);var i1:=clampi(floori((maxf(x0,x1)+100)*4),0,GX-1);var j0:=clampi(ceili((minf(z0,z1)+200)*4),0,GZ-1);var j1:=clampi(floori((maxf(z0,z1)+200)*4),0,GZ-1)
+	for j in range(j0,j1+1): for i in range(i0,i1+1):
+		var o:=j*GX+i
+		if not on: V[o]=0.0
+		elif H[o]>y: V[o]=minf(V[o],y-H[o])
+	return Rect2i(i0,j0,i1-i0+1,j1-j0+1)
+func _sink(r:Dictionary,on:bool)->void:
+	var A:=[]
+	if r.has("nicchia"): A.append(_sinkr(r.x-r.hw0-.25,r.x+r.hw0+.25,r.z0-r.s*.55,r.z0+r.s*.85,r.f-.05,on))
+	else:
+		A.append(_sinkr(r.x-r.w*.5-.42,r.x+r.w*.5+.42,r.z-r.d*.5-.42,r.z+r.d*.5+.42,r.f-.05,on));A.append(_sinkr(r.x-1.02,r.x+1.02,r.z0-r.s*.05,r.z2,r.f-.30,on))
+	if on or img==null: return
+	for q in A:
+		for j in range(q.position.y,q.end.y): img.blit_rect(Image.create_from_data(q.size.x,1,false,Image.FORMAT_RF,_hv(j*GX+q.position.x,q.size.x).to_byte_array()),Rect2i(0,0,q.size.x,1),Vector2i(q.position.x,j))
+	dirty=true
 func _revet()->void:
 	V.resize(GX*GZ)
 	var seen:={}
@@ -776,7 +1253,7 @@ func _revet()->void:
 		if not back.has(m.kind): continue
 		var hw:float={"plank":.31,"wattle":.58,"iron":.57}[m.kind]
 		for i in m.p.size():
-			var t:Transform3D=m.mm.get_instance_transform(i)
+			var t:Transform3D=it(m,i)
 			var c:=t.origin
 			var n:=t.basis.z.normalized()
 			if absf(n.y)>.5: continue
@@ -799,6 +1276,8 @@ func _revet()->void:
 					if s<-.27 or s>.36 or absf(d.dot(u))>hw+.10: continue
 					var o:=clampi(j,0,GZ-1)*GX+clampi(q,0,GX-1)
 					if H[o]>f: V[o]=minf(V[o],f-H[o])
+	for r in rooms: _sink(r,true)
+	for q in J.get("nic",[]): _sinkr(q.x-q.hw-.25,q.x+q.hw+.25,q.z-q.s*.55,q.z+q.s*.85,q.f-.05,true)
 	img=Image.create_from_data(GX,GZ,false,Image.FORMAT_RF,_hv(0,GX*GZ).to_byte_array())
 	hmap.update(img)
 	# terra di riporto dietro ai pannelli: faccia, cima e fianchi
@@ -837,8 +1316,51 @@ func _clods()->void:
 	for i in a[Mesh.ARRAY_INDEX]: st.add_vertex(P[i])
 	st.generate_normals()
 	_carpet(_gmat("clod",[["td",_t("brown_mud_rocks_01_d")],["tn",_t("brown_mud_rocks_01_n")],["chalk",sc.ground.chalk],["snow",sc.ground.snow],["wet",sc.ground.wet]]),[st.commit()],n,36.0,6,[])
+# onda di uno sparo o di uno scoppio: l'erba si piega e torna su
+var gu:=[Vector4(0,0,0,-99),Vector4(0,0,0,-99)]
+var gui:=0
+var gut:=0.0
+func gust(x:float,z:float,r:float)->void:
+	gu[gui]=Vector4(x,z,r,gut);gui=1-gui
+	for m in gmat: if m.shader.resource_path.ends_with("grass.gdshader"): m.set_shader_parameter("gu0",gu[0]);m.set_shader_parameter("gu1",gu[1])
+# --- cannocchiale: a tredici gradi di campo un oggetto a 150 metri e' grande come uno a venti. Le soglie di distanza si
+# moltiplicano per l'ingrandimento, cosi' trincee, assi e uomini lontani si vedono con il dettaglio giusto
+var foco=null # punto guardato: li' si dispongono erba e zolle
+var lenti:=[]
+var lenk:=0.0
+var lenr:=[] # corpi gia' trattati
+func lente(k:float)->void:
+	for e in lenti:
+		if is_instance_valid(e[0]):
+			e[0].visibility_range_begin=e[1]
+			e[0].visibility_range_end=e[2]
+			e[0].remove_meta("lente")
+	lenti.clear()
+	for r in lenr: if is_instance_valid(r): r.remove_meta("lente")
+	lenr.clear()
+	lenk=k
+	if get_parent().get("oz")!=null: get_parent().oz.rovine(k<=0)
+	if k>0: lente_su(get_parent())
+func lente_su(r:Node)->void:
+	if lenk<=0 or r.has_meta("lente"): return
+	r.set_meta("lente",true)
+	lenr.append(r)
+	for n:GeometryInstance3D in r.find_children("*","GeometryInstance3D",true,false):
+		if n.has_meta("lente") or n.visibility_range_begin<=0 and n.visibility_range_end<=0: continue
+		lenti.append([n,n.visibility_range_begin,n.visibility_range_end])
+		n.set_meta("lente",true)
+		n.visibility_range_begin*=lenk
+		n.visibility_range_end*=lenk
 func update(cam:Vector3)->void:
+	if not spor.is_empty(): _spedisci()
+	gut+=get_process_delta_time()
+	for m in gmat: if gut-maxf(gu[0].w,gu[1].w)<2.5: m.set_shader_parameter("gut",gut)
+	prT-=get_process_delta_time()
+	if prT<0 or camp.distance_to(cam)>4.0: prT=.6;_near_probes(cam)
+	camp=cam
 	if dirty: hmap.update(img);dirty=false
+	if pdirty: ptex.update(pimg);pdirty=false
+	if foco!=null: cam=foco
 	for g in gmat: g.set_shader_parameter("cam",Vector2(cam.x,cam.z))
 	for c in carpets: c.update(Vector2(cam.x,cam.z))
 	if not stq.is_empty():
@@ -933,6 +1455,8 @@ func collapse(x:float,z:float,R:float)->void:
 	stain(x,z,R*1.2,.7,0,.15)
 	_sweep(x,z,R*.95)
 	_sweep(x,z,R*.95)
+	loosen(x,z,R*1.6+1.5)
+	_unboard(x,z,R*1.4+.4)
 	# rottami di legno e zolle che affiorano dalla frana
 	var tf:Array=[]
 	for i in 9:
@@ -941,14 +1465,12 @@ func collapse(x:float,z:float,R:float)->void:
 		var p:=Vector3(x+cos(a)*d,0,z+sin(a)*d)
 		p.y=h(p.x,p.z)+.02
 		tf.append(Transform3D(Basis.from_euler(Vector3(rnd(-.5,.5),randf()*TAU,rnd(-.4,.4))).scaled(Vector3.ONE*rnd(.8,1.5)),p))
+	# erano pezzi fissi: alla frana successiva il suolo scendeva e loro restavano per aria. Ora sono oggetti come gli altri
 	if meshes.has("plank"):
-		for t in tf.slice(0,6):
-			var m:=MeshInstance3D.new()
-			m.mesh=meshes["plank"]
-			m.material_override=mats_kind["plank"]
-			m.transform=t
-			m.visibility_range_end=70
-			add_child(m)
+		var bf:=PackedFloat32Array()
+		for t in tf.slice(0,6): bf.append_array(_row(t))
+		_multi1(meshes["plank"],mats_kind["plank"],bf,6,{"cast":true,"far":70,"dyn":true,"k":.9,"kind":"asse","settle":0})
+		for i in 6: loose.append([dyn[-1],i,Transform3D(tf[i].basis,tf[i].origin+Vector3(0,rnd(.25,.7),0)),Vector3(rnd(-1,1),rnd(.3,1.6),rnd(-1,1)),rnd(2,6)])
 	dug=dug.filter(func(q):return Vector2(q[0]-x,q[1]-z).length()>R+.8)
 	inter=inter.filter(func(q):return q.t=="deposito" or Vector2(q.x-x,q.z-z).length()>R+.8)
 	lamps=lamps.filter(func(q):return Vector2(q.x-x,q.z-z).length()>R+1.0)
@@ -969,7 +1491,12 @@ func crack(q:Dictionary,p:Vector3)->void:
 # toglie il riparo dal mondo e restituisce i pezzi da far cadere
 func break_block(q:Dictionary)->Array:
 	blocks.erase(q)
+	if q.has("sb") and is_instance_valid(q.sb):
+		q.sb.collision_layer=0
+		q.sb.queue_free()
 	bunk.erase(q.x)
+	# chi era caduto li' sopra o li' dentro torna a muoversi
+	moved.append(Vector3(q.bb.get_center().x,q.bb.get_center().z,3.2))
 	for i in range(roofs.size()-1,-1,-1):
 		if roofs[i].has("bk") and is_equal_approx(roofs[i].x,q.x) and absf(roofs[i].z-q.bb.get_center().z)<3:
 			roofs.remove_at(i)
@@ -1027,6 +1554,163 @@ func _bars()->void:
 					if absf(dx*u.x+dz*u.y)<.34 and absf(-dx*u.y+dz*u.x)<1.35 and mask[gj*GX+gi]>0:
 						H[gj*GX+gi]=maxf(H[gj*GX+gi],fy+.98)
 			bars.append({"x":q.x,"z":q.z,"u":u,"k":k,"y":fy})
+# --- appoggio degli oggetti: niente resta a mezz'aria
+var loose:Array=[] # [gruppo, indice, trasformata, tipo]: li fa cadere game.gd con la fisica vera
+var camp:=Vector3.ZERO
+const LK:=["bag","log","strut","post","ladder","frame","plank","wattle","iron","duck"]
+func _bagh(L:Array=dyn,cx:=0.0,cz:=0.0,E:=1e9)->Dictionary:
+	var o:={}
+	for m in L:
+		if m.kind!="bag": continue
+		for p:Vector3 in m.p:
+			if p.y<-50 or absf(p.x-cx)>E or absf(p.z-cz)>E: continue
+			var k:=Vector2i(floori(p.x*2),floori(p.z*2))
+			if not o.has(k): o[k]=[]
+			o[k].append(p)
+	return o
+static func _on_bag(H2:Dictionary,p:Vector3)->bool:
+	var k:=Vector2i(floori(p.x*2),floori(p.z*2))
+	for a in range(-1,2): for b in range(-1,2):
+		for q in H2.get(k+Vector2i(a,b),[]):
+			var d:float=p.y-q.y
+			if d>.07 and d<.34 and Vector2(p.x-q.x,p.z-q.z).length()<.44: return true
+	return false
+# sacchi appoggiati male fin dall'inizio: scivolano sul terreno piu' vicino o scendono
+func seat_bags()->void:
+	for pass_ in 3:
+		var B:=_bagh();var n:=0
+		for m in dyn:
+			if m.kind!="bag": continue
+			for i in m.p.size():
+				var p:Vector3=m.p[i]
+				if p.y<-50 or p.y-gy(p.x,p.z,p.y+.3)<.22 or roofed(p.x,p.z) or _on_bag(B,p): continue
+				var t:Transform3D=it(m,i);var ok:=false
+				for r in [.15,.3,.45,.62]:
+					for a in 12:
+						var q:=Vector2(p.x+cos(a*TAU/12)*r,p.z+sin(a*TAU/12)*r);var g:=h(q.x,q.y)
+						if g>p.y-.30 and g<p.y+.06:
+							t.origin=Vector3(q.x,g+.09,q.y);ok=true;break
+					if ok: break
+				if not ok: t=rest_on(t,.09)
+				m.p[i]=t.origin;si(m,i,t);n+=1
+		if n==0: break
+# distende un oggetto sul suolo, inclinato come il terreno
+func rest_on(t:Transform3D,up:float,tall:=false)->Transform3D:
+	var o:=t.origin;var s:=t.basis.get_scale();var n:=normal(o.x,o.z)
+	if tall:
+		# pali e scale si coricano
+		var l:=t.basis.x-n*t.basis.x.dot(n);l=l.normalized() if l.length()>.05 else n.cross(Vector3.RIGHT).normalized();return Transform3D(Basis(l.cross(n).normalized(),l,n).scaled_local(s),Vector3(o.x,h(o.x,o.z)+up,o.z))
+	var f:=t.basis.z.normalized();f=(f-n*f.dot(n))
+	if f.length()<.2: f=n.cross(Vector3.RIGHT)
+	f=f.normalized();return Transform3D(Basis(n.cross(f).normalized(),n,f).scaled_local(s),Vector3(o.x,h(o.x,o.z)+up,o.z))
+# vero se il pezzo ha ancora qualcosa che lo regge
+func held(m:Dictionary,i:int,t:Transform3D,B:Dictionary)->bool:
+	var p:Vector3=t.origin
+	match m.kind:
+		"bag": return p.y-gy(p.x,p.z,p.y+.3)<.24 or _on_bag(B,p)
+		"plank","wattle","iron":
+			# un rivestimento sta su finche' dietro c'e' la parete
+			var n:=t.basis.z.normalized()*.45;return maxf(h(p.x+n.x,p.z+n.z),h(p.x-n.x,p.z-n.z))>p.y-.15
+		"log","strut":
+			# una trave ha bisogno di tutte e due le estremita'
+			var bb:AABB=m.mm.mesh.get_aabb();var ax:=0 if bb.size.x>=bb.size.z else 2;if bb.size.y>maxf(bb.size.x,bb.size.z): ax=1
+			var n:=0
+			for e in [-.47,.47]:
+				var q:=bb.get_center();q[ax]+=bb.size[ax]*e;var w2:=t*q;var ok:=false
+				for a in 6: if h(w2.x+cos(a*TAU/6)*.35,w2.z+sin(a*TAU/6)*.35)>w2.y-.32: ok=true;break
+				n+=int(ok)
+			return n==2
+	return poggia(m.mm.mesh.get_aabb(),t,m.kind in ["ladder","frame","door","post"])
+# un oggetto sta fermo solo se il suolo lo tocca da tutte e due le parti del suo centro: uno spigolo solo non basta.
+# Chi e' in piedi per mestiere (scale, stipiti, paletti) si accontenta della base, finche' la parete gli sta dietro
+func poggia(bb:AABB,t:Transform3D,ritto:=false)->bool:
+	var c:=t*bb.get_center()
+	if ritto:
+		var lo:=1e9;var hi:=-1e9;var tp:=c
+		for k in 8:
+			var q:=t*bb.get_endpoint(k)
+			lo=minf(lo,q.y-h(q.x,q.z))
+			if q.y>hi: hi=q.y;tp=q
+		if lo>.14: return false
+		if bb.size.y*t.basis.y.length()<1.75: return true
+		for k in 8: if h(tp.x+cos(k*TAU/8)*.6,tp.z+sin(k*TAU/8)*.6)>tp.y-1.1: return true
+		return false
+	var s:=bb.size*t.basis.get_scale();var a:=0
+	if s[1]>s[a]: a=1
+	if s[2]>s[a]: a=2
+	var b:=(a+1)%3;var d:=(a+2)%3
+	var U:=t.basis[a].normalized()*s[a]*.5;var V:=t.basis[b].normalized()*s[b]*.5;var W2:=t.basis[d].normalized()*s[d]*.5
+	var su:=absf(U.y)+absf(V.y)+absf(W2.y)
+	var Ph:=Vector2(U.x,U.z);var L:=Ph.length()
+	if L<.05: Ph=Vector2(1,0);L=1.0
+	Ph/=L
+	var mn:=1e9;var mx:=-1e9;var n:=0
+	for i in [-1.0,-.5,0.0,.5,1.0]: for j in [-1.0,0.0,1.0]: for k in [-1.0,1.0]:
+		var o:Vector3=U*i+V*j+W2*k
+		if o.y>su*.2: continue
+		var q:=c+o
+		if q.y-gy(q.x,q.z,c.y+.1)>.085: continue
+		var e:=Vector2(o.x,o.z).dot(Ph);mn=minf(mn,e);mx=maxf(mx,e);n+=1
+	return n>1 and mn<=.06 and mx>=-.06 or n>0 and s[a]<.22
+var fallb:Array=[]
+var liberi:Array=[] # oggetti che non stanno in un gruppo: telefoni, carte, bottiglie, periscopi
+func _unboard(x:float,z:float,R:float)->void:
+	for n in liberi.duplicate():
+		if not is_instance_valid(n): liberi.erase(n);continue
+		var q:Vector3=n.global_position
+		if Vector2(q.x-x,q.z-z).length()<R+1.0 and not roofed(q.x,q.z) and not poggia(n.mesh.get_aabb(),n.global_transform,true): liberi.erase(n);fallb.append(n)
+	for b in boards.duplicate(): if Vector2(b.p.x-x,b.p.z-z).length()<R: boards.erase(b);fallb.append(b.n)
+func loosen(x:float,z:float,E:float)->void:
+	var B:={};var L:=near_dyn(x,z,E)
+	# bastano i sacchi li' attorno: prima si ripassavano tutti quelli del campo a ogni granata
+	if L.any(func(m):return m.kind=="bag"): B=_bagh(L,x,z,E+1.2)
+	for m in L:
+		if m.wr>0 or m.settle or m.get("fix",false): continue
+		for i in m.p.size():
+			var p:Vector3=m.p[i]
+			if p.y<-50 or absf(p.x-x)>E or absf(p.z-z)>E or rfi(p.x,p.z)>0 or roofed(p.x,p.z): continue
+			var t:Transform3D=it(m,i)
+			if held(m,i,t,B): continue
+			if Vector2(p.x-camp.x,p.z-camp.z).length()<75: loose.append([m,i,t])
+			else:
+				var s:Vector3=m.mm.mesh.get_aabb().size*t.basis.get_scale();var tl:=s.y>maxf(s.x,s.z);t=rest_on(t,minf(minf(s.x,s.z) if tl else s.y,.2)*.5,tl);m.p[i]=t.origin;si(m,i,t)
+# l'onda di uno scoppio: cassette, secchi, attrezzi, scorte delle nicchie. Le parti fisse le decide loosen()
+func urto(c:Vector3,R:float,k:float,ci:int)->void:
+	if Vector2(c.x-camp.x,c.z-camp.z).length()>60.0: return
+	for m in near_dyn(c.x,c.z,R):
+		if m.wr>0 or m.settle or m.get("terra",false) or not m.kind in ["","asse"]: continue
+		var bb:AABB=m.mm.mesh.get_aabb()
+		for i in m.p.size():
+			var p:Vector3=m.p[i]
+			if p.y<-50 or absf(p.x-c.x)>R or absf(p.z-c.z)>R: continue
+			var t:Transform3D=it(m,i);var q:=t*bb.get_center();var d:=q-c;var L:=d.length()
+			if L>R: continue
+			var sz:Vector3=bb.size*t.basis.get_scale()
+			if maxf(sz.x,maxf(sz.y,sz.z))>1.9 or m.riv and sz[sz.max_axis_index()]>.4: continue
+			var a:=absi(sotto(q.x,q.z,q.y-.1))
+			if a!=ci and a>0: continue
+			if L>1.0 and not los(c+Vector3(0,.35,0),q+Vector3(0,.12,0)): continue
+			var mass:=clampf(sz.x*sz.y*sz.z*320.0,.5,90.0)
+			d.y=maxf(d.y,.25)
+			loose.append([m,i,t,(d.normalized()+Vector3(0,.35,0))*k*rnd(5.0,8.0)/(1.0+L*.9)/pow(maxf(mass,1.0),.22),rnd(3,10)])
+# --- buche: dove il suolo e' piu' basso di cio' che lo circonda non cresce niente
+var pimg:Image
+var ptex:ImageTexture
+var pdirty:=false
+func _pits()->void:
+	var D2:=PackedByteArray();D2.resize(201*401)
+	for j in 401: for i in 201:
+		var o:=mini(j*4,GZ-1)*GX+mini(i*4,GX-1);var c:=H[o];var a:=0.0;var b:=0.0
+		for e in [[1,0],[-1,0],[0,1],[0,-1]]:
+			a+=H[clampi(j*4+e[1]*10,0,GZ-1)*GX+clampi(i*4+e[0]*10,0,GX-1)];b+=H[clampi(j*4+e[1]*18,0,GZ-1)*GX+clampi(i*4+e[0]*18,0,GX-1)]
+		D2[j*201+i]=int(255*smoothstep(.10,.26,maxf(a*.25-c,b*.25-c-.05)))
+	pimg=Image.create_from_data(201,401,false,Image.FORMAT_L8,D2);ptex=ImageTexture.create_from_image(pimg);tmat.set_shader_parameter("pit",ptex)
+func pits(x:float,z:float,R:float)->void:
+	if pimg==null: return
+	var E:=R*1.35+.8
+	for j in range(maxi(0,floori(z-E+200)),mini(400,ceili(z+E+200))+1): for i in range(maxi(0,floori(x-E+100)),mini(200,ceili(x+E+100))+1):
+		var k:=smoothstep(E,E-.9,Vector2(i-100-x,j-200-z).length());if k>pimg.get_pixel(i,j).r: pimg.set_pixel(i,j,Color(k,k,k))
+	pdirty=true
 func bar_near(x:float,z:float,r:=1.3):
 	for b in bars:
 		if absf(b.x-x)<r and absf(b.z-z)<r:
@@ -1041,6 +1725,32 @@ static func _cells(l:Array)->Array:
 			by[k]=[]
 		by[k].append(t)
 	return by.values()
+static func _unrow(b:PackedFloat32Array,k:int)->Transform3D:
+	var o:=k*12
+	return Transform3D(Vector3(b[o],b[o+4],b[o+8]),Vector3(b[o+1],b[o+5],b[o+9]),Vector3(b[o+2],b[o+6],b[o+10]),Vector3(b[o+3],b[o+7],b[o+11]))
+# posizioni degli oggetti: copia tenuta qui. Chiederle al motore significa rileggerle dalla scheda grafica, e il gioco si
+# ferma ad aspettarla. Le modifiche si raccolgono e partono tutte insieme, una volta per fotogramma
+var spor:={} # gruppi da rispedire
+func it(m:Dictionary,i:int)->Transform3D:
+	var b:PackedFloat32Array=m.buf
+	var t:=_unrow(b,i)
+	if t.basis.x==Vector3.ZERO and t.basis.y==Vector3.ZERO: return Transform3D(Basis(),Vector3(t.origin.x,-99.0,t.origin.z))
+	return t
+func si(m:Dictionary,i:int,t:Transform3D)->void:
+	var o:=i*12
+	var b:PackedFloat32Array=m.buf
+	if t.origin.y<-90.0:
+		# tolto: resta un punto senza misura al suo posto, cosi' il gruppo non si allunga fino al centro della terra
+		for q in [0,1,2,4,5,6,8,9,10]: b[o+q]=0.0
+	else:
+		b[o]=t.basis.x.x;b[o+1]=t.basis.y.x;b[o+2]=t.basis.z.x;b[o+3]=t.origin.x
+		b[o+4]=t.basis.x.y;b[o+5]=t.basis.y.y;b[o+6]=t.basis.z.y;b[o+7]=t.origin.y
+		b[o+8]=t.basis.x.z;b[o+9]=t.basis.y.z;b[o+10]=t.basis.z.z;b[o+11]=t.origin.z
+	m.buf=b
+	spor[m.mm]=m
+func _spedisci()->void:
+	for q:MultiMesh in spor: q.buffer=spor[q].buf
+	spor.clear()
 static func _row(t:Transform3D)->Array:
 	return [t.basis.x.x,t.basis.y.x,t.basis.z.x,t.origin.x,t.basis.x.y,t.basis.y.y,t.basis.z.y,t.origin.y,t.basis.x.z,t.basis.y.z,t.basis.z.z,t.origin.z]
 var acc_m:={} # modello -> trasformate
@@ -1049,7 +1759,17 @@ func _pm(n:String,p:Vector3,ry:=0.0,s:=1.0,rx:=0.0,rz:=0.0)->void:
 	if not acc_m.has(n):
 		acc_m[n]=[]
 	acc_m[n].append(Transform3D(Basis.from_euler(Vector3(rx,ry,rz)).scaled(Vector3.ONE*s),p))
+var _rp=null # travi della stanza in costruzione
 func _pb(m:String,p:Vector3,size:Vector3,ry:=0.0,rx:=0.0,rz:=0.0)->void:
+	if m=="tronchi" and _rp!=null:
+		tetti.append(AABB(p-size*.5,size))
+		# la trave si allunga lungo il lato maggiore della scatola chiesta
+		var B:=Basis.from_euler(Vector3(rx,ry,rz))
+		if size.z>size.x and size.z>=size.y: B=B*Basis(Vector3.UP,PI/2)*Basis.from_scale(Vector3(size.z,size.y,size.x))
+		elif size.y>size.x: B=B*Basis(Vector3.BACK,PI/2)*Basis.from_scale(Vector3(size.y,size.x,size.z))
+		else: B=B*Basis.from_scale(size)
+		_rp.append(Transform3D(B,p))
+		return
 	if not acc_b.has(m):
 		acc_b[m]=[]
 	if m=="tronchi":
@@ -1062,10 +1782,10 @@ func _surf(m:String)->Material:
 		return surfs[m]
 	var mt:Material
 	if m=="interno":
-		mt=_mat({"map":"weathered_planks","c":[1.35,1.18,.95],"r":1,"m":0,"rep":.8},"")
+		mt=_mat({"map":"weathered_planks","c":[1.35,1.18,.95],"r":1,"m":0,"rep":.8},"box")
 		mt.set_shader_parameter("snow",0.0)
 	elif m=="legno":
-		mt=_mat({"map":"weathered_planks","c":[1.5,1.32,1.08],"r":1,"m":0,"rep":.8},"")
+		mt=_mat({"map":"weathered_planks","c":[1.5,1.32,1.08],"r":1,"m":0,"rep":.8},"box")
 	else:
 		var s:=StandardMaterial3D.new()
 		s.uv1_triplanar=true
@@ -1083,11 +1803,50 @@ func _surf(m:String)->Material:
 			s.normal_texture=_t("bark_brown_02_n")
 			s.uv1_scale=Vector3.ONE*.9
 			s.albedo_color=Color(.75,.68,.6)
-		elif m=="coperta":
-			s.albedo_texture=_t("caban_d")
-			s.uv1_scale=Vector3.ONE*2.2
-			s.albedo_color=Color(.30,.31,.30)
+		elif m=="tronco":
+			s.uv1_triplanar=false
+			s.albedo_texture=_t("bark_brown_02_d")
+			s.normal_enabled=true
+			s.normal_texture=_t("bark_brown_02_n")
+			s.vertex_color_use_as_albedo=true
+			s.roughness=.95
+		elif m=="terra":
+			s.albedo_texture=_t("excavated_soil_wall_d")
+			s.normal_enabled=true
+			s.normal_texture=_t("excavated_soil_wall_n")
+			s.uv1_scale=Vector3.ONE*.5
+			s.albedo_color=Color(.42,.37,.31).lerp(Color(.72,.68,.58),sc.ground.chalk*.7)
+			s.roughness=.97
+		elif m=="coperta" or m=="rotolo":
+			s.albedo_texture=_t("rough_linen_d")
+			s.uv1_scale=Vector3.ONE*2.6
+			s.metallic_specular=.1
+			s.albedo_color=Color(1.05,.90,.66) if sc.att.kit!="fr" else Color(.90,.72,.55)
 			s.roughness=1.0
+		elif m=="panno":
+			var kt:String=sc.att.kit
+			s.albedo_texture=_t("rough_linen_d")
+			s.normal_enabled=true
+			s.normal_texture=_t("caban_n")
+			s.uv1_scale=Vector3.ONE*3.0
+			s.albedo_color=Color(.40,.36,.22) if kt=="uk" else (Color(.33,.42,.55) if kt=="fr" else Color(.34,.38,.32))
+			s.roughness=1.0
+		elif m=="carta":
+			s.albedo_color=Color(.62,.56,.42)
+			s.roughness=.95
+			s.uv1_triplanar=false
+		elif m=="pane":
+			s.albedo_color=Color(.30,.17,.07)
+			s.roughness=.9
+			s.uv1_triplanar=false
+		elif m=="vetro":
+			s.albedo_color=Color(.10,.055,.02)
+			s.roughness=.12
+			s.uv1_triplanar=false
+		elif m=="tronchi_v":
+			s.albedo_texture=_t("bark_brown_02_d")
+			s.uv1_scale=Vector3.ONE*1.6
+			s.albedo_color=Color(.75,.68,.6)
 		elif m=="nastro":
 			s.albedo_texture=_t("rough_linen_d")
 			s.uv1_scale=Vector3.ONE*4.0
@@ -1116,14 +1875,53 @@ func _flush()->void:
 				_multi(e[0],null,b,l.size(),{"cast":true,"far":42,"dyn":true,"k":1.0,"kind":"","settle":0})
 	for m in acc_b:
 		var mt:=_surf(m)
-		var bm:=BoxMesh.new()
+		var bm:Mesh=BoxMesh.new()
+		if m in ["coperta","panno"]: bm=_cloth() if m=="coperta" else _pillow()
+		if m=="rotolo": bm=trunk()
 		for l in _cells(acc_b[m]):
 			var b:=PackedFloat32Array()
 			for t in l:
 				b.append_array(_row(t))
-			_multi(bm,mt,b,l.size(),{"cast":m!="nastro","far":0 if m=="cemento" else (120 if m=="nastro" else (62 if m=="tronchi" else (30 if m in ["legno","coperta","interno"] else 50))),"dyn":m!="cemento" and m!="tronchi","k":1.0,"kind":"","settle":0})
+			_multi(bm,mt,b,l.size(),{"cast":m!="nastro","far":0 if m=="cemento" else (120 if m=="nastro" else (62 if m=="tronchi" else (30 if m in ["legno","coperta","interno","panno","carta","pane","vetro","terra","rotolo"] else 50))),"dyn":m!="cemento" and m!="tronchi","k":1.0,"kind":"","settle":0,"terra":m=="terra","riv":m=="interno"})
 	acc_m.clear()
 	acc_b.clear()
+# stoffa appesa o piegata: spigoli tondi, un po' storta
+func _pillow()->ArrayMesh:
+	var sm:=SphereMesh.new();sm.radius=.5;sm.height=1.0;sm.radial_segments=14;sm.rings=9
+	var a:=sm.get_mesh_arrays();var P:PackedVector3Array=a[Mesh.ARRAY_VERTEX]
+	for i in P.size():
+		var p:=P[i]*2.0;var q:=Vector3(signf(p.x)*pow(absf(p.x),.45),signf(p.y)*pow(absf(p.y),.40),signf(p.z)*pow(absf(p.z),.45))*.5
+		P[i]=q*(1.0+.16*noise.get_noise_3dv(q*4.0))
+	var st:=SurfaceTool.new();st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in P.size(): st.set_uv(a[Mesh.ARRAY_TEX_UV][i]);st.add_vertex(P[i])
+	for i in a[Mesh.ARRAY_INDEX]: st.add_index(i)
+	return _true_n(st.commit(),Vector3(.42,.14,.28))
+# coperta buttata sul tavolaccio: gobbe, pieghe e orli che cadono (cubo unitario, come le altre scatole)
+static func _true_n(m:ArrayMesh,sc3:Vector3)->ArrayMesh:
+	var a:=m.surface_get_arrays(0);var P:PackedVector3Array=a[Mesh.ARRAY_VERTEX];var I:PackedInt32Array=a[Mesh.ARRAY_INDEX];var N:=PackedVector3Array();N.resize(P.size())
+	for i in range(0,I.size(),3):
+		var n:=((P[I[i+2]]-P[I[i]])*sc3).cross((P[I[i+1]]-P[I[i]])*sc3)
+		for j in 3: N[I[i+j]]+=n
+	for i in N.size(): N[i]=(N[i].normalized()/sc3).normalized()
+	a[Mesh.ARRAY_NORMAL]=N;a[Mesh.ARRAY_TANGENT]=null
+	var o:=ArrayMesh.new();o.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,a);return o
+func _cloth()->ArrayMesh:
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var nx:=14
+	var nz:=22
+	for j in nz+1: for i in nx+1:
+		var x:=float(i)/nx-.5
+		var z:=float(j)/nz-.5
+		var ed:=maxf(absf(x),absf(z))*2.0
+		var f:=noise.get_noise_2d(x*2.0+z*.8,z*2.6)*.40+noise.get_noise_2d(x*11.0+z*3.0,z*9.0+4.0)*.16
+		var y:=.24+f*.42-smoothstep(.86,1.0,ed)*(.95+f*.3)
+		st.set_uv(Vector2(x,z))
+		st.add_vertex(Vector3(x*1.06,y,z*1.03))
+	for j in nz: for i in nx:
+		var a:=j*(nx+1)+i
+		for q in [a,a+1,a+nx+1,a+1,a+nx+2,a+nx+1]: st.add_index(q)
+	return _true_n(st.commit(),Vector3(.64,.09,1.5))
 # --- granate d'artiglieria e ogive: solido di rotazione
 var shell_mesh:ArrayMesh
 func _shell()->ArrayMesh:
@@ -1166,8 +1964,23 @@ func _rooms()->void:
 		var hd:float=r.d*.5-.3
 		var ty0:String=r.get("t","")
 		var ty:String=r.get("t","")
-		lamps.append(L.call(-hw+.35,1.35,hd-.2))
-		_pm("wooden_lantern_01",L.call(-hw+.35,1.22,hd-.12),randf()*6.28,.7)
+		if ty=="piccolo":
+			lamps.append(L.call(0,1.30,hd+.02))
+			_pm("wooden_lantern_01",L.call(0,1.16,hd+.10),randf()*6.28,.6)
+			for e in [[-hw+.02,1],[hw-.02,-1]]:
+				for lv in [.30,1.02]:
+					_pb("interno",L.call(e[0],lv,0),Vector3(.62,.05,1.98))
+					if randf()<.85: _pb("coperta",L.call(e[0],lv+.07,rnd(.0,.2)),Vector3(.58,.085,1.45),rnd(-.05,.05),0,rnd(-.03,.03))
+					_pb("panno",L.call(e[0],lv+.085,-.80),Vector3(.40,.11,.26),rnd(-.25,.25))
+					_pb("interno",L.call(e[0]+e[1]*.30,lv+.07,0),Vector3(.03,.12,1.98))
+				for z in [-.97,.97]: _pb("interno",L.call(e[0]+e[1]*.28,.78,z),Vector3(.065,1.56,.065))
+			_pm("wooden_stool_01",L.call(rnd(-.1,.1),0,hd-.08),randf()*6,.9)
+			_pm(["pouch","metal_jug","can_rusted"].pick_random(),L.call(.05,.40,hd-.08),randf()*6,.9)
+			_pm(["ammo_box","wooden_bucket_01","old_military_crate"].pick_random(),L.call(hw-.05,.0,rnd(-.5,.3)),PI/2,.62)
+			racks.append([L.call(.32,.52,hd+.10),(sc.def if r.k<0 else sc.att).gun,q])
+		else:
+			lamps.append(L.call(-hw+.35,1.35,hd-.2))
+			_pm("wooden_lantern_01",L.call(-hw+.35,1.22,hd-.12),randf()*6.28,.7)
 		if ty=="brande":
 			for e in [[-hw+.32,1],[hw-.32,-1]]:
 				for lv in [.32,1.08]:
@@ -1239,20 +2052,28 @@ func _rooms()->void:
 			_pm("wooden_bucket_01",L.call(.35,0,hd-.25),0,.8)
 			for i in 6:
 				stq.append([r.x+rnd(-1.4,1.4),r.z+rnd(-.9,.9),rnd(.3,.8),randf()*6,0,.85,0,1])
-		if ty!="" and ty!="brande":
+		if ty!="": Comando.dress(self,r,ty)
+		if ty!="" and ty!="brande" and ty!="comando" and ty!="piccolo":
 			inter.append({"t":ty,"x":r.x,"z":r.z,"k":r.k,"cd":0.0,"y":f})
 	for l in _cells(shells):
 		var b:=PackedFloat32Array()
 		for t in l:
 			b.append_array(_row(t))
 		_multi(_shell(),null,b,l.size(),{"cast":true,"far":40,"dyn":true,"k":1.0,"kind":"","settle":0})
-# al chiuso niente luce ne' riflessi del cielo: una sonda per ricovero, calcolata una volta sola
+# al chiuso niente luce ne' riflessi del cielo: una sonda per ricovero.
+# Godot da' a ogni sonda mai accesa uno dei venti posti in memoria e non lo riprende quando la si spegne: con una sonda per
+# stanza, attraversando il campo si arrivava alla ventunesima e il programma si chiudeva. Le sonde vere sono quindi sempre
+# le stesse dieci, che si spostano nelle stanze piu' vicine; spostandosi si ricalcolano da sole
+const NSONDE:=10
+var stanze:Array=[] # dove serve una sonda: [centro, misura]
+var sonde:Array[ReflectionProbe]=[]
+var sst:Array[int]=[] # stanza servita da ogni sonda, -1 nessuna
 func _probe(r:Dictionary)->void:
+	stanze.append([Vector3(r.x,r.f+1.15,r.z),Vector3(r.w+.2,2.9,r.d+.2)])
+func _sonda()->ReflectionProbe:
 	var p:=ReflectionProbe.new()
 	p.interior=true
 	p.update_mode=ReflectionProbe.UPDATE_ONCE
-	p.size=Vector3(r.w+.2,2.9,r.d+.2)
-	p.position=Vector3(r.x,r.f+1.15,r.z)
 	p.blend_distance=.25
 	p.max_distance=9
 	p.enable_shadows=false
@@ -1260,75 +2081,152 @@ func _probe(r:Dictionary)->void:
 	p.ambient_mode=ReflectionProbe.AMBIENT_COLOR
 	p.ambient_color=Color(.62,.50,.38)
 	p.ambient_color_energy=.055
-	add_child(p)
+	return p
+var acque:Array=[] # materiali delle pozze: la pioggia li increspa
+var prT:=0.0
+var ferme:=false # telecamera in volo: le sonde non si muovono
+func _near_probes(cam:Vector3)->void:
+	if ferme or stanze.is_empty(): return
+	var L:=[]
+	for i in stanze.size():
+		var d:float=stanze[i][0].distance_squared_to(cam)
+		if d<3025.0: L.append([d,i])
+	L.sort_custom(func(a,b):return a[0]<b[0])
+	if L.size()>NSONDE: L.resize(NSONDE)
+	# una sola per volta: ogni spostamento costa sei riprese della stanza
+	for e in L:
+		if sst.has(e[1]): continue
+		if sonde.size()<NSONDE:
+			var n:=_sonda()
+			n.position=stanze[e[1]][0]
+			n.size=stanze[e[1]][1]
+			add_child(n)
+			sonde.append(n)
+			sst.append(e[1])
+		else:
+			# si sposta quella della stanza piu' lontana, se non serve piu'
+			var far:=-1
+			var fd:=e[0]*1.3 as float
+			for k in sst.size():
+				var d:float=stanze[sst[k]][0].distance_squared_to(cam)
+				if d>fd and not L.any(func(q):return q[1]==sst[k]): fd=d;far=k
+			if far<0: return
+			sonde[far].position=stanze[e[1]][0]
+			sonde[far].size=stanze[e[1]][1]
+			sst[far]=e[1]
+		prT=.25
+		return
 var fires:Array=[]
-# scavo del ricovero: gradini, rivestimento, travatura e terra di riporto
+# scavo del ricovero: gradini, rivestimento chiuso su ogni lato, travatura e terra di riporto
 func _shaft(r:Dictionary)->void:
 	var s:float=r.s
 	var f:float=r.f
+	var f0:float=r.f0
 	var L:float=r.y
 	var hw:float=r.w*.5
 	var hd:float=r.d*.5
-	var mt:String="tronchi" if String((sc.def if r.k<0 else sc.att).kit).begins_with("de") else "legno"
-	# pareti e soffitto della camera
-	for e in [[-hw,hd],[hw,hd]]:
-		for lv in 9:
-			var y:=f+.13+lv*.235
-			if y>L-.28: break
+	var und:=f0+1.55 # sotto le travi della camera
+	var hu:=f0+1.80 # sotto le travi dell'ingresso: ci passa un uomo in piedi con l'elmo
+	var dr:=signf(r.z2-r.z0)
+	_num(r)
+	_rp=[]
+	var rows:=ceili((und+.02-f)/.235)
+	for lv in rows:
+		var y:=f+.115+lv*.235
+		for e in [-hw,hw]:
 			for a in range(-6,7):
 				var b:=a*.52
-				if absf(b)>hd-.05: continue
-				_pb("interno",Vector3(r.x+e[0],y,r.z+b),Vector3(.52,.235,.05),PI/2)
-	for a in range(-5,6):
-		var b:=a*.52
-		if absf(b)>hw-.05: continue
-		for zz in [r.z-hd*s,r.z+hd*s]:
-			if absf(zz-r.z2)<.75 and absf(b)<.70: continue
-			for lv in 9:
-				var y:=f+.13+lv*.235
-				if y>L-.28: break
-				_pb("interno",Vector3(r.x+b,y,zz),Vector3(.52,.235,.05))
-	# travi del soffitto e terra sopra
-	for a in range(-6,7):
-		var b:=a*.42
-		if absf(b)>hw+.1: continue
-		
-	for a in range(-9,10):
-		var b:=a*.42
-		if absf(b)>hw+.12: continue
-		_pb("tronchi",Vector3(r.x+b,L-.16,r.z),Vector3(.40,.22,r.d+.5),0,0,rnd(-.02,.02))
-	# travi di bordo: chiudono la fessura fra pareti e soffitto
+				if absf(b)<hd+.20: _pb("interno",Vector3(r.x+e,y,r.z+b),Vector3(.52,.235,.05),PI/2)
+		for a in range(-6,7):
+			var b:=a*.52
+			if absf(b)>hw+.20: continue
+			_pb("interno",Vector3(r.x+b,y,r.z+hd*dr),Vector3(.52,.235,.05))
+		# parete della porta: due ali ai lati del varco
+		for e in [-1.0,1.0]: _pb("interno",Vector3(r.x+e*(hw+.66)*.5,y,r.z-hd*dr),Vector3(hw-.66,.235,.05))
+	# terra viva dietro le assi: da nessuna fessura si vede il vuoto
+	var mh:=(f+und)*.5+.05
+	var hh:=und-f+.30
 	for e in [-1.0,1.0]:
-		_pb("tronchi",Vector3(r.x+e*(hw+.10),L-.30,r.z),Vector3(.26,.42,r.d+.5))
-		_pb("tronchi",Vector3(r.x+e*(hw*.5+.42),L-.30,r.z-(hd+.10)*(1.0 if r.z2<r.z else -1.0)),Vector3(maxf(.2,hw-.84),.42,.26))
-		_pb("tronchi",Vector3(r.x+e*(hw*.5),L-.30,r.z+(hd+.10)*(1.0 if r.z2<r.z else -1.0)),Vector3(hw,.42,.26))
-	var md:=MeshInstance3D.new()
-	md.mesh=_mound(r.w+1.0,r.d+1.0)
-	md.material_override=_mat({"map":"brown_mud_03" if sc.ground.snow<.3 else "burned_ground_01","c":[.62,.56,.48],"r":1,"m":0,"rep":1},"")
-	md.position=Vector3(r.x,L-.02,r.z)
-	add_child(md)
-	# scala e copertura del corridoio
-	var zs:float=r.z0
+		_pb("terra",Vector3(r.x+e*(hw+.12),mh,r.z),Vector3(.14,hh,r.d+.4))
+		_pb("terra",Vector3(r.x+e*(hw+.70)*.5,mh,r.z-(hd+.12)*dr),Vector3(hw-.62,hh,.14))
+	_pb("terra",Vector3(r.x,mh,r.z+(hd+.12)*dr),Vector3(r.w+.3,hh,.14))
+	# solaio di tronchi
+	var nb:=ceili((r.w+.5)/.27)
+	for i in nb+1: _pb("tronchi",Vector3(r.x-(r.w+.5)*.5+i*(r.w+.5)/nb,und+.13,r.z),Vector3(.26,.26,r.d+.55),0,0,rnd(-.02,.02))
+	for e in [-1.0,1.0]: _pb("tronchi",Vector3(r.x,und-.02,r.z+e*(hd-.05)),Vector3(r.w+.2,.17,.17))
+	var su:=0.0
+	for e2 in [[-1,-1],[1,-1],[-1,1],[1,1]]: su+=h(r.x+e2[0]*(hw+.95),r.z+e2[1]*(hd+.95))*.25
+	su=clampf(su-.10,und+.27,L+.95)
+	var md:=_soil(Vector3(r.x,su-.02,r.z),r.w+1.2,r.d+1.2,.55,.75,-dr,1.25)
+	_roof(r.x,r.z,(r.w+1.2)*.5,(r.d+1.2)*.5,und,su,true,r)
+	# scala
+	var z0:float=r.z0
 	var n:int=r.steps
+	var ln2:=absf(r.z2-z0)
 	for i in n+1:
 		var u:float=float(i)/n
-		var zz:float=lerpf(zs,r.z2,u)
-		var y:float=r.f0-(r.f0-f)*u
-		_pb("interno",Vector3(r.x,y+.03,zz),Vector3(1.24,.07,absf(r.z2-zs)/n+.06))
-		if i<n:
-			_pb("interno",Vector3(r.x,y-(r.f0-f)/n*.5,zz+signf(r.z2-zs)*(absf(r.z2-zs)/n)*.5),Vector3(1.24,(r.f0-f)/n+.05,.06))
-	for i in 7:
-		var u:float=float(i)/6
-		var zz:float=lerpf(zs-s*.3,r.z2,u)
-		_pb("tronchi",Vector3(r.x,r.f0+1.46,zz),Vector3(1.6,.20,.30),0,0,rnd(-.02,.02))
+		var zz:float=lerpf(z0,r.z2,u)
+		var y:float=f0-(f0-f)*u
+		_pb("interno",Vector3(r.x,y+.03,zz),Vector3(1.26,.07,ln2/n+.06))
+		if i<n: _pb("interno",Vector3(r.x,y-(f0-f)/n*.5,zz+dr*ln2/n*.5),Vector3(1.26,(f0-f)/n+.05,.06))
+	# fianchi della scala, dal fondo alle travi, in assi lunghe
+	var za:=z0-dr*.28
+	var zc:float=(za+r.z2)*.5+dr*.05
+	var lz:=absf(r.z2-za)+.12
 	for e in [-1.0,1.0]:
-		for lv in 7:
-			var y:float=r.f0+.13+lv*.235
-			if y>r.f0+1.42: break
-			for i in 6:
-				var zz:float=lerpf(zs,r.z2,float(i)/5)
-				_pb("interno",Vector3(r.x+e*.62,maxf(y-(r.f0-f)*float(i)/5,f+.1),zz),Vector3(.52,.235,.05),PI/2)
-# nicchie aperte sul corridoio: munizioni e bombe a portata di mano
+		var y:=f+.10
+		while y<hu:
+			var k:=clampf((y-f0+.2)*-1.0/maxf(.05,f0-f),0,1) # sotto il gradino le assi non servono
+			if k<.98: _pb("interno",Vector3(r.x+e*.655,y,lerpf(zc,(r.z2+zc)*.5,k)),Vector3(lz*(1-k*.5),.225,.05),PI/2,0,rnd(-.004,.004))
+			y+=.232
+		_pb("terra",Vector3(r.x+e*.76,(f+hu)*.5,zc+dr*.14),Vector3(.14,hu-f+.1,lz-.28))
+		_pb("tronchi",Vector3(r.x+e*.70,f0+.88,za-dr*.04),Vector3(.15,1.84,.15))
+		for lv in 8: _pb("interno",Vector3(r.x+e*1.0,f0+.11+lv*.232,za+dr*.02),Vector3(.60,.225,.05),0,0,rnd(-.006,.006))
+	# copertura dell'ingresso: tronchi, terra e sacchi
+	var nh:=maxi(4,ceili((ln2+.45)/.24))
+	for i in nh+1: _pb("tronchi",Vector3(r.x,hu+.11,lerpf(za-dr*.02,r.z2+dr*.12,float(i)/nh)),Vector3(2.5,.22,.23),0,0,rnd(-.012,.012))
+	var hd2:=_soil(Vector3(r.x,hu+.20,(za+r.z2)*.5+dr*.30),2.45,lz-.35,.20,.34,-dr,9.0)
+	for i in 5: _bagt.append(Transform3D(Basis(Vector3.UP,rnd(-.12,.12)),Vector3(r.x+(i-2)*.53,hu+.33,za+dr*.16)))
+	var lo:=minf(za-dr*.1,r.z2)
+	var hi:=maxf(za-dr*.1,r.z2)
+	_roof(r.x,(lo+hi)*.5,1.30,(hi-lo)*.5,hu,hu+.30,false,r)
+	r.und=und;r.hu=hu
+	_logs(r,[md,hd2])
+# disegna le travi raccolte in _rp e le lega al ricovero, cosi' il crollo le ritrova
+func _logs(r:Dictionary,nod:Array)->void:
+	r.tfs=_rp
+	_rp=null
+	var tb:=PackedFloat32Array()
+	for t in r.tfs: tb.append_array(_row(t))
+	_multi1(trunk(),_surf("tronco"),tb,r.tfs.size(),{"cast":true,"far":75,"dyn":false,"k":1.0,"kind":"","settle":0})
+	r.nod=nod+[get_child(-1)]
+var _tr:ArrayMesh
+# tronco segato: asse lungo x, lunghezza e diametro uno, testate chiare
+func trunk()->ArrayMesh:
+	if _tr: return _tr
+	var st:=SurfaceTool.new();st.begin(Mesh.PRIMITIVE_TRIANGLES);var n:=11
+	var R:=func(i:int,x:float)->Vector3: var a:=(i%n)*TAU/n;var q:=.5*(1.0+.10*noise.get_noise_2d(cos(a)*2.0+x*3.0,sin(a)*2.0));return Vector3(x,sin(a)*q,cos(a)*q)
+	for j in 4:
+		var x0:=j/4.0-.5;var x1:=x0+.25
+		for i in n:
+			for c in [[i,x0],[i,x1],[i+1,x0],[i+1,x0],[i,x1],[i+1,x1]]:
+				var p:Vector3=R.call(c[0],c[1]);st.set_color(Color(.80,.74,.66));st.set_normal(Vector3(0,p.y,p.z).normalized());st.set_uv(Vector2(float(c[0])/n,c[1]*2.2));st.add_vertex(p)
+	for e in [-.5,.5]:
+		for i in n:
+			var A:Vector3=R.call(i,e);var B:Vector3=R.call(i+1,e)
+			for p in ([Vector3(e,0,0),A,B] if e<0 else [Vector3(e,0,0),B,A]): st.set_color(Color(2.6,1.9,1.15));st.set_normal(Vector3(signf(e),0,0));st.set_uv(Vector2(p.z*.12,p.y*.12));st.add_vertex(p)
+	st.generate_tangents();_tr=st.commit();return _tr
+func _soilm()->Dictionary:
+	if sc.ground.grass>.4: return {"map":"sparse_grass","c":[.82,.86,.62],"r":1,"m":0,"rep":1}
+	return {"map":"brown_mud_03" if sc.ground.snow<.3 else "burned_ground_01","c":[.62,.56,.48],"r":1,"m":0,"rep":1}
+func _soil(p:Vector3,wd:float,dp:float,hh:float,sk:float,fr:float,cut:float)->MeshInstance3D:
+	var md:=MeshInstance3D.new()
+	md.mesh=_mound(wd,dp,hh,sk,fr,cut)
+	md.material_override=_mat(_soilm(),"")
+	md.position=p
+	add_child(md)
+	return md
+# nicchie aperte sul corridoio: munizioni e bombe a portata di mano. Il tetto sta tutto dentro la parete, il passaggio resta libero
 func _niches()->void:
 	for q in J.get("nic",[]):
 		var s:float=q.s
@@ -1336,52 +2234,102 @@ func _niches()->void:
 		var f:float=q.f
 		var k:int=int(q.k)
 		var ger:bool=String((sc.def if k<0 else sc.att).kit).begins_with("de")
-		for lv in 6:
-			var y:float=f+.13+lv*.235
-			if y>f+1.35: break
+		var und:=f+1.66
+		for lv in 8:
+			var y:float=f+.115+lv*.232
+			if y>und: break
 			for a in range(-3,4):
 				var b:=a*.52
-				if absf(b)>hw-.02: continue
-				_pb("legno",Vector3(q.x+b,y,q.z+s*.78),Vector3(.52,.235,.05))
+				if absf(b)<hw+.2: _pb("interno",Vector3(q.x+b,y,q.z+s*.60),Vector3(.52,.235,.05))
 			for e in [-hw,hw]:
-				_pb("legno",Vector3(q.x+e,y,q.z),Vector3(.62,.235,.05),PI/2)
-		for i in 5:
-			_pb("tronchi",Vector3(q.x,f+1.44,q.z-s*(.1+i*.30)),Vector3(hw*2+.3,.18,.28))
+				for i in 3: _pb("interno",Vector3(q.x+e,y,q.z+s*(-.42+i*.41)),Vector3(.42,.235,.05),PI/2)
+		_pb("terra",Vector3(q.x,f+.83,q.z+s*.72),Vector3(hw*2+.3,1.75,.14))
+		for e in [-1.0,1.0]: _pb("terra",Vector3(q.x+e*(hw+.12),f+.83,q.z+s*.16),Vector3(.14,1.75,1.0))
+		_rp=[]
+		for i in 7: _pb("tronchi",Vector3(q.x,und+.10,q.z+s*(.78-i*.235)),Vector3(hw*2+.55,.21,.23),0,0,rnd(-.01,.01))
+		for e in [-1.0,1.0]: _pb("tronchi",Vector3(q.x+e*(hw+.02),f+.82,q.z-s*.64),Vector3(.14,1.70,.14))
+		var zc:float=q.z+s*.12
+		var md:=_soil(Vector3(q.x,und+.19,q.z+s*.32),hw*2+.65,1.45,.32,.40,-s,9.0)
+		for i in (6 if q.big else 5): _bagt.append(Transform3D(Basis(Vector3.UP,rnd(-.12,.12)),Vector3(q.x+(i-(2.5 if q.big else 2.0))*.52,und+.31,q.z-s*.50)))
+		var nr:={"x":q.x,"z":zc,"f":f,"f0":f,"z0":q.z,"z2":q.z,"nicchia":true,"hw0":hw,"s":s,"w":hw*2,"d":1.6,"und":und,"k":k}
+		_num(nr)
+		_roof(q.x,zc,hw+.37,.88,und,und+.30,false,nr)
+		rfs[-1].main=true;rfs[-1].flat=true;rfs[-1].hp=2.4
+		_logs(nr,[md])
+		q.rm=nr
 		# casse, nastri e bombe, su ripiani di assi
 		for lv in 2:
-			var y:=f+(.0 if lv==0 else .62)
+			var y:=f+(.0 if lv==0 else .70)
 			if lv==1:
 				for a in range(-2,3):
-					_pb("legno",Vector3(q.x+a*.52,y-.03,q.z+s*.42),Vector3(.52,.06,.72))
+					if absf(a*.52)<hw: _pb("interno",Vector3(q.x+a*.52,y-.03,q.z+s*.30),Vector3(.52,.05,.56))
 			var n:int=3 if q.big else 2
 			for i in n:
 				var x2:float=q.x-hw*.6+i*(hw*1.2/maxf(1,n-1))
-				if q.big:
-					_pm("old_military_crate",Vector3(x2,y,q.z+s*.5),PI/2+rnd(-.1,.1),.78)
-					if lv==0:
-						_pm("ammo_box",Vector3(x2+rnd(-.1,.1),y,q.z+s*.95),rnd(0,6),1.1)
+				if q.big and lv==0: _pm("old_military_crate",Vector3(x2,y,q.z+s*.22),PI/2+rnd(-.1,.1),.74)
 				else:
-					_pm("ammo_box",Vector3(x2,y,q.z+s*.55),rnd(0,6),1.1)
-		for i in 6:
-			_pm("stick_grenade" if ger else "f1",Vector3(q.x+rnd(-hw*.7,hw*.7),f+.64,q.z+s*.86+rnd(-.08,.08)),randf()*6,1,1.57)
-		for i in 3:
-			_pm("wooden_crate_02",Vector3(q.x+rnd(-hw*.7,hw*.7),f,q.z+s*.3+rnd(-.1,.1)),rnd(0,6),.85)
-		inter.append({"t":"deposito","x":q.x,"z":q.z,"k":k,"cd":0.0,"y":f})
+					_pm("ammo_box",Vector3(x2,y,q.z+s*.30),rnd(-.2,.2),1.1)
+					if randf()<.6: _pm("ammo_box",Vector3(x2+rnd(-.05,.05),y+.19,q.z+s*.30),rnd(-.3,.3),1.05)
+		for i in 7: _pm("stick_grenade" if ger else "f1",Vector3(q.x+rnd(-hw*.75,hw*.75),f+.72,q.z+s*rnd(.08,.16)),randf()*6,1,1.57)
+		inter.append({"t":"deposito","x":q.x,"z":q.z,"k":k,"cd":0.0,"y":f,"rm":nr,"hw":hw})
+# un'esplosione dentro il ricovero: arredi a terra, assi divelte, nero sulle pareti, lumi spenti
+func wreck_room(r:Dictionary,c:Vector3,k:=1.0)->void:
+	r.rotto=int(r.get("rotto",0))+1
+	# restano al loro posto solo le assi inchiodate alle pareti: brande, mensole, fogli, attrezzi e scorte volano tutti
+	for m in near_dyn(r.x,r.z,maxf(r.w,r.d)*.5+.4):
+		if m.wr>0 or m.settle: continue
+		for i in m.p.size():
+			var p:Vector3=m.p[i]
+			if absf(p.x-r.x)>r.w*.5+.6 or absf(p.z-r.z)>r.d*.5+.6 or p.y<r.f-.15 or p.y>r.f+2.4: continue
+			var t:Transform3D=it(m,i)
+			if absf(p.x-r.x)>r.w*.5+.1 or absf(p.z-r.z)>r.d*.5+.1:
+				# certi modelli hanno il punto d'appoggio di lato: conta dov'e' il loro centro
+				var c2:Vector3=t*m.mm.mesh.get_aabb().get_center()
+				if m.riv or absf(c2.x-r.x)>r.w*.5 or absf(c2.z-r.z)>r.d*.5: continue
+			var sz:Vector3=m.mm.mesh.get_aabb().size*t.basis.get_scale()
+			if maxf(sz.x,maxf(sz.y,sz.z))>2.2 or m.get("terra",false): continue
+			var wall:bool=m.riv and (absf(p.x-r.x)>r.w*.5-.12 or absf(p.z-r.z)>r.d*.5-.12) and (t*m.mm.mesh.get_aabb()).size.y>.19
+			var flo:bool=m.riv and p.y<r.f+.06 and sz.y<.06
+			if (wall or flo) and randf()>(.20 if wall else .25)*k: continue
+			var d:=p-c;d.y=maxf(d.y,.2);var v:=d.normalized()*rnd(2.0,5.0)/(1.0+d.length()*.30)
+			if wall: v=-Vector3(p.x-r.x,-.6,p.z-r.z).normalized()*rnd(.4,1.4)
+			loose.append([m,i,t,v,rnd(3,9)])
+	for n in liberi.duplicate():
+		if not is_instance_valid(n): liberi.erase(n);continue
+		var q:Vector3=n.global_position
+		if absf(q.x-r.x)<r.w*.5+.3 and absf(q.z-r.z)<r.d*.5+.3 and q.y>r.f-.2 and q.y<r.f+2.4: liberi.erase(n);fallb.append(n)
+	if r.get("filo")!=null and is_instance_valid(r.filo): r.filo.queue_free();r.filo=null
+	for i in 5: stain(r.x+rnd(-.35,.35)*r.w,r.z+rnd(-.35,.35)*r.d,rnd(.7,1.5),.95,.0,.2)
+	var gone:=func(l)->bool: return absf(l.x-r.x)<r.w*.5+.2 and absf(l.z-r.z)<r.d*.5+.2 and l.y>r.f-.1 and l.y<r.f+2.4
+	lamps=lamps.filter(func(l):return not gone.call(l));wicks=wicks.filter(func(l):return not gone.call(l))
+	# fuliggine sulle assi
+	for i in 9:
+		var a:=randf()*TAU;var q:=Vector3(cos(a)*r.w,0,sin(a)*r.d)*.5;var kx:=maxf(absf(q.x)/(r.w*.5),absf(q.z)/(r.d*.5));q/=maxf(kx,.01);var ox:=absf(absf(q.x)-r.w*.5)<.02
+		if not ox and signf(q.z)==signf(r.z0-r.z) and absf(q.x)<.8: continue
+		var dc:=Decal.new();dc.texture_albedo=_soot();dc.size=Vector3(rnd(.9,1.7),.5,rnd(.9,1.6));dc.position=Vector3(r.x+q.x,r.f+rnd(.5,1.5),r.z+q.z);dc.basis=Basis(Vector3.FORWARD if ox else Vector3.RIGHT,PI/2);dc.distance_fade_enabled=true;dc.distance_fade_begin=18.0;dc.distance_fade_length=6.0;add_child(dc)
+var _st:Texture2D
+func _soot()->Texture2D:
+	if _st: return _st
+	var I:=Image.create(96,96,true,Image.FORMAT_RGBA8)
+	for j in 96: for i in 96:
+		var p:=Vector2(i-47.5,j-47.5)/47.5;var a:=clampf(1.15-p.length()*(1.15+.6*noise.get_noise_2d(p.angle()*1.6,3.0))+.35*noise.get_noise_2d(i*.10,j*.10),0,1);I.set_pixel(i,j,Color(.012,.010,.009,smoothstep(0.0,.8,a)*.92))
+	I.generate_mipmaps();_st=ImageTexture.create_from_image(I);return _st
 var wards:Array=[] # barelle libere: ci si trovano feriti veri
+var boards:Array=[] # cartelli: {"n":nodo,"p":posizione}, cadono con cio' che li regge
 var racks:Array=[] # fucili appoggiati alla parete
 # --- bunker con feritoia attorno a ogni mitragliatrice nemica
 func _bunkers()->void:
-	for k in [-1,-3]:
+	for k in forti:
 		for x in mgx.get(k,[]):
 			var f:=1.0 if k<0 else -1.0
 			var z0:=tc(x,k)
 			var L:=floor_y(x,k)
-			var gy:=h(x,z0+f*1.42)
+			var gy:=h(x,z0+f*1.56)
 			var sy:=gy+.42
 			var top:=maxf(L+1.28,sy+.62)
 			var P:Array=[]
 			var N:Array=[]
-			var mt:="cemento" if String(sc.def.kit).begins_with("de") else "tronchi"
+			var mt:="cemento" if String((sc.def if k<0 else sc.att).kit).begins_with("de") else "tronchi"
 			var add:=func(a0:float,a1:float,y0:float,y1:float,b0:float,b1:float)->void:
 				if y1-y0<.03:
 					return
@@ -1412,13 +2360,26 @@ func _bunkers()->void:
 				bb=bb.merge(q)
 			var bl:={"bb":bb,"p":P,"x":x,"k":k,"nodes":N,"mt":mt,"hp":3.6 if mt=="cemento" else 2.3,"mound":null}
 			blocks.append(bl)
+			# anche per la fisica il bunker e' pieno: prima corpi e rottami attraversavano il tetto e ci restavano infilati
+			var sb:=StaticBody3D.new()
+			sb.collision_layer=1
+			sb.collision_mask=0
+			for q in P:
+				var cs:=CollisionShape3D.new()
+				var bs:=BoxShape3D.new()
+				bs.size=q.size
+				cs.shape=bs
+				cs.position=q.get_center()
+				sb.add_child(cs)
+			add_child(sb)
+			bl.sb=sb
 			bunk.append(x)
 			roofs.append({"x":x,"z":z0+f*.5,"w":4.2,"d":4.7,"y":top,"bk":true})
 			lamps.append(Vector3(x-1.4,top-.25,z0+f*.9))
 			# terra e sacchi sul tetto
 			var m:=MeshInstance3D.new()
 			m.mesh=_mound(4.7,5.2)
-			m.material_override=_mat({"map":"brown_mud_03" if sc.ground.snow<.3 else "burned_ground_01","c":[.62,.56,.48],"r":1,"m":0,"rep":1},"")
+			m.material_override=_mat(_soilm(),"")
 			m.position=Vector3(x,top+.30,z0+f*.5)
 			add_child(m)
 			bl.mound=m
@@ -1430,7 +2391,8 @@ func _bunkers()->void:
 			_pm("ammo_box",Vector3(x+.9,h(x+.9,z0+f*.7)+.0,z0+f*.7),1.0,1.1)
 			_pm("ammo_box",Vector3(x+1.15,h(x+1.15,z0+f*.75)+.0,z0+f*.75),1.3,1.1)
 var _bagt:Array=[]
-func _mound(wd:float,dp:float)->ArrayMesh:
+# hh altezza, sk quanto scende l'orlo, fr lato dell'ingresso (+1/-1) dove l'orlo si interrompe per una mezza larghezza cut
+func _mound(wd:float,dp:float,hh:=.55,sk:=.5,fr:=0.0,cut:=0.0)->ArrayMesh:
 	var st:=SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var n:=12
@@ -1438,12 +2400,23 @@ func _mound(wd:float,dp:float)->ArrayMesh:
 		var a:=i*2.0/n-1
 		var b:=j*2.0/n-1
 		var e:=1-pow(maxf(absf(a),absf(b)),4)
-		return Vector3(a*wd*.5,e*.55+(noise.get_noise_2d(a*3+wd,b*3)*.18 if e>.05 else 0.0)-.02,b*dp*.5)
+		return Vector3(a*wd*.5,e*hh+(noise.get_noise_2d(a*3+wd,b*3)*.18*hh/.55 if e>.05 else 0.0)-.02,b*dp*.5)
 	for i in n:
 		for j in n:
 			for c in [[0,0],[1,0],[0,1],[1,0],[1,1],[0,1]]:
 				var p:Vector3=y.call(i+c[0],j+c[1])
 				st.set_uv(Vector2(p.x,p.z)*.45)
+				st.add_vertex(p)
+	for e in 4:
+		for i in n:
+			var A:Vector3=y.call(i if e<2 else (0 if e==2 else n),(0 if e==0 else n) if e<2 else i)
+			var B:Vector3=y.call(i+1 if e<2 else (0 if e==2 else n),(0 if e==0 else n) if e<2 else i+1)
+			if e<2 and signf(A.z)==fr and minf(absf(A.x),absf(B.x))<cut: continue
+			var o:=Vector3(0,0,signf(A.z)) if e<2 else Vector3(signf(A.x),0,0)
+			var C:=A+o*.16-Vector3(0,sk,0)
+			var D2:=B+o*.16-Vector3(0,sk,0)
+			for p in ([A,C,B,B,C,D2] if (e==1 or e==2) else [A,B,C,B,D2,C]):
+				st.set_uv(Vector2(p.x+p.z,p.y+p.z*.3)*.45)
 				st.add_vertex(p)
 	st.index()
 	st.generate_normals()
@@ -1451,8 +2424,10 @@ func _mound(wd:float,dp:float)->ArrayMesh:
 	return st.commit()
 func _dress()->void:
 	_rooms()
+	Comando.post(self)
 	_niches()
 	_bunkers()
+	Comando.signs(self)
 	for b in bars:
 		var c:=Vector2(-b.u.y,b.u.x)
 		var ry:=-atan2(c.y,c.x)

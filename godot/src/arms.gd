@@ -43,6 +43,10 @@ static func skin(n:String,s:Node3D,sc:Dictionary)->void:
 				a.set_shader_parameter("mean",.10 if bay else f.mean)
 				a.set_shader_parameter("white",.42 if bay else (.0 if n!="lebel" else .10))
 				a.set_shader_parameter("wz",-.09 if n=="chauchat" else -9.0)
+				# Lewis: camicia d'alluminio verniciata e opaca, non uno specchio
+				a.set_shader_parameter("rmin",.80 if n=="lewis" else .27)
+				a.set_shader_parameter("mk",.10 if n=="lewis" else 1.0)
+				if n=="lewis": a.set_shader_parameter("wear",.06)
 				mats[k]=a
 			var a2:ShaderMaterial=mats[k]
 			var mc:=Color(sc.ground.mud).srgb_to_linear()
@@ -122,4 +126,30 @@ static func sling(n:String,s:Node3D)->MeshInstance3D:
 	var i:=MeshInstance3D.new()
 	i.mesh=sl[n]
 	i.name="Cinghia"
+	return i
+# mire della Lewis: diottra ribaltabile dietro il caricatore e mirino a lama sul manicotto, sopra il piatto
+static var lew:ArrayMesh
+const LSY:=.098
+static func sights(n:String)->MeshInstance3D:
+	if n!="lewis": return null
+	if lew==null:
+		var f:=Forge.new()
+		f.col=Color(.030,.031,.034,1)
+		var N:=14
+		for i in N:
+			var a:=i*TAU/N
+			var b:=(i+1)*TAU/N
+			f.tube(Vector3(cos(a)*.0085,LSY+sin(a)*.0085,-.015),Vector3(cos(b)*.0085,LSY+sin(b)*.0085,-.015),.0016,.0016,6)
+		for e in [-1.0,1.0]: f.tube(Vector3(e*.0085,.045,-.015),Vector3(e*.0085,LSY-.002,-.015),.0014,.0014,6)
+		f.box(Vector3(0,.060,-.015),Vector3(.018,.006,.004))
+		# lama e orecchie di protezione
+		f.box(Vector3(0,(.030+LSY)*.5,-.80),Vector3(.0030,LSY-.030,.007))
+		for e in [-1.0,1.0]:
+			f.tube(Vector3(e*.010,.030,-.80),Vector3(e*.017,LSY-.010,-.80),.0018,.0014,6)
+			f.tube(Vector3(e*.017,LSY-.010,-.80),Vector3(e*.013,LSY+.010,-.80),.0014,.0010,6)
+		f.box(Vector3(0,.030,-.80),Vector3(.028,.010,.020))
+		lew=f.done(Forge.mat(0,{"ground":{"mud":"#4a3a28","wet":0.0,"snow":0.0,"chalk":0.0}},-9.0))
+	var i:=MeshInstance3D.new()
+	i.mesh=lew
+	i.name="Mire"
 	return i

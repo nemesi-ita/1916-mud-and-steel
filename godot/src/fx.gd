@@ -24,7 +24,7 @@ func _sys(n:String,sh:String,tex:String,amount:int,pr:Dictionary,mt:Dictionary)-
 	p.fixed_fps=0
 	p.interpolate=false
 	p.local_coords=false
-	p.visibility_aabb=AABB(Vector3(-300,-100,-300),Vector3(600,300,600))
+	p.visibility_aabb=AABB(Vector3(-1300,-150,-1300),Vector3(2600,600,2600))
 	p.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if n in ["smoke","flame","terra"]:
 		p.draw_order=GPUParticles3D.DRAW_ORDER_VIEW_DEPTH
@@ -96,6 +96,14 @@ func setup(game:Game)->void:
 	var im:=Image.create(4,4,false,Image.FORMAT_RGB8)
 	im.fill(Color(1,.40,0))
 	wetm=ImageTexture.create_from_image(im)
+	# macchie di sangue sempre presenti in memoria: se una texture entra o esce, il motore ricompone tutto il foglio delle decalcomanie
+	for i in 8:
+		var d:=Decal.new()
+		d.visible=false
+		d.texture_albedo=World.tx("blood%d.png"%i)
+		d.texture_normal=World.tx("blood%d_n.png"%i)
+		d.texture_orm=wetm
+		add_child(d)
 	for i in int(170*g.Q.part):
 		var d:=Decal.new()
 		d.visible=false
@@ -113,7 +121,8 @@ func add(n:String,p:Vector3,v:Vector3,s0:float,s1:float,life:float,c:Color,a:=1.
 var cas:Array=[]
 var casm:MultiMesh
 var ci:=0
-func casing(p:Vector3,v:Vector3,k:=1.0)->void:
+# fissa = di mitragliatrice o cannone: resta a terra per tutta la battaglia. Quelli delle altre armi spariscono dopo un minuto
+func casing(p:Vector3,v:Vector3,k:=1.0,fissa:=false)->void:
 	if not near(p,22):
 		return
 	if casm==null:
@@ -147,17 +156,24 @@ func casing(p:Vector3,v:Vector3,k:=1.0)->void:
 		mi.custom_aabb=AABB(Vector3(-200,-100,-300),Vector3(400,300,600))
 		mi.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
-	cas[ci%160]={"p":p,"v":v,"b":Basis.from_euler(rv(3)),"w":rv(22),"k":k,"n":0}
+	cas[ci%160]={"p":p,"v":v,"b":Basis.from_euler(rv(3)),"w":rv(22),"k":k,"n":0,"fx":fissa,"t":0.0}
 	ci+=1
 func _cases(dt:float)->void:
 	for i in cas.size():
 		var c=cas[i]
-		if c==null or c.n>3:
+		if c==null: continue
+		c.t+=dt
+		if c.n>3:
+			if c.t>60.0: _via(i)
+			continue
+		# fuori dal campo, o nel vuoto: non c'e' terreno su cui posarsi
+		if c.t>6.0:
+			_via(i)
 			continue
 		c.v.y-=9.8*dt
 		c.p+=c.v*dt
 		c.b=(Basis.from_euler(c.w*dt)*c.b).orthonormalized()
-		var h:float=w.hs(c.p.x,c.p.z)+.006*c.k
+		var h:float=w.hs(c.p.x,c.p.z,c.p.y+.12)+.006*c.k
 		if c.p.y<h:
 			c.p.y=h
 			c.n+=1
@@ -168,7 +184,68 @@ func _cases(dt:float)->void:
 			if c.n>3 or absf(c.v.y)<.25:
 				c.n=9
 				c.b=Basis(Vector3.UP,randf()*6.28)*Basis(Vector3.RIGHT,PI/2)
+				if c.fx:
+					_deposita(c)
+					_via(i)
+					continue
 		casm.set_instance_transform(i,Transform3D(c.b.scaled(Vector3.ONE*c.k),c.p))
+func _via(i:int)->void:
+	cas[i]=null
+	casm.set_instance_transform(i,Transform3D(Basis(),Vector3(0,-500,0)))
+# mucchi di bossoli accanto alle mitragliatrici: un gruppo ogni sei metri, disegnato solo da vicino
+const NMUC:=1500
+var muc:={}
+var mucm:ArrayMesh
+func _deposita(c:Dictionary)->void:
+	var k:=Vector2i(floori(c.p.x/6.0),floori(c.p.z/6.0))
+	if not muc.has(k):
+		if mucm==null:
+			var st:=SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var pr:=[[.0060,-.028],[.0055,.014],[.0038,.020],[.0036,.028]]
+			for i in 6:
+				var a0:=i*TAU/6
+				var a1:=(i+1)*TAU/6
+				for j in 3:
+					var Q:=[Vector3(cos(a0)*pr[j][0],pr[j][1],sin(a0)*pr[j][0]),Vector3(cos(a1)*pr[j][0],pr[j][1],sin(a1)*pr[j][0]),Vector3(cos(a0)*pr[j+1][0],pr[j+1][1],sin(a0)*pr[j+1][0]),Vector3(cos(a1)*pr[j+1][0],pr[j+1][1],sin(a1)*pr[j+1][0])]
+					for q in [0,2,1,1,2,3]: st.add_vertex(Q[q])
+				for q in [Vector3(cos(a0)*.006,-.028,sin(a0)*.006),Vector3(cos(a1)*.006,-.028,sin(a1)*.006),Vector3(0,-.028,0)]: st.add_vertex(q)
+			st.generate_normals()
+			mucm=st.commit()
+			mucm.surface_set_material(0,casm.mesh.surface_get_material(0))
+		var m:=MultiMesh.new()
+		m.transform_format=MultiMesh.TRANSFORM_3D
+		m.mesh=mucm
+		m.instance_count=NMUC
+		m.visible_instance_count=0
+		var mi:=MultiMeshInstance3D.new()
+		mi.multimesh=m
+		mi.position=Vector3(k.x*6.0+3.0,c.p.y,k.y*6.0+3.0)
+		mi.custom_aabb=AABB(Vector3(-4,-4,-4),Vector3(8,8,8))
+		mi.visibility_range_end=30.0
+		mi.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+		muc[k]={"m":m,"o":mi.position,"p":PackedVector3Array(),"i":0}
+	var e:Dictionary=muc[k]
+	var n:int=e.i%NMUC
+	e.i+=1
+	if e.p.size()<=n: e.p.append(c.p)
+	else: e.p[n]=c.p
+	e.m.set_instance_transform(n,Transform3D(c.b.scaled(Vector3.ONE*c.k),c.p-e.o))
+	e.m.visible_instance_count=e.p.size()
+# il suolo e' cambiato: i bossoli rimasti senza terreno sotto spariscono
+func smosso(q:Vector3)->void:
+	for i in cas.size():
+		var c=cas[i]
+		if c!=null and c.n>3 and absf(c.p.x-q.x)<q.z and absf(c.p.z-q.y)<q.z and absf(c.p.y-w.hs(c.p.x,c.p.z,c.p.y+.12))>.05: _via(i)
+	for k in muc:
+		if absf(k.x*6.0+3.0-q.x)>q.z+3.0 or absf(k.y*6.0+3.0-q.y)>q.z+3.0: continue
+		var e:Dictionary=muc[k]
+		for i in e.p.size():
+			var p:Vector3=e.p[i]
+			if p.y>-90 and absf(p.x-q.x)<q.z and absf(p.z-q.y)<q.z and absf(p.y-w.hs(p.x,p.z,p.y+.12))>.05:
+				e.p[i]=Vector3(p.x,-99,p.z)
+				e.m.set_instance_transform(i,Transform3D(Basis(),Vector3(0,-500,0)))
 func light(p:Vector3,e:float,r:float,life:float,c:=Color(1,.62,.28))->void:
 	var b:=0
 	for i in lights.size():
@@ -194,11 +271,13 @@ func pool(p:Vector3,mx:float)->void:
 		return
 	decal(p,w.normal(p.x,p.z),.25)
 	var d:=decs[(di-1)%decs.size()]
-	d.texture_albedo=load("res://tex/blood%d.png"%(6+randi()%2))
-	d.texture_normal=load("res://tex/blood%d_n.png"%(6+randi()%2))
+	d.texture_albedo=World.tx("blood%d.png"%(6+randi()%2))
+	d.texture_normal=World.tx("blood%d_n.png"%(6+randi()%2))
 	d.modulate=Color(.80,.42,.30)
 	pools.append([d,0.0,mx,d.position])
 func update(dt:float)->void:
+	_aria(dt)
+	_onde(dt)
 	_cases(dt)
 	if not frag.is_empty():
 		_frags(dt)
@@ -221,8 +300,8 @@ func decal(p:Vector3,n:Vector3,s:float)->void:
 	var d:=decs[di%decs.size()]
 	di+=1
 	var i:=randi()%8
-	d.texture_albedo=load("res://tex/blood%d.png"%i)
-	d.texture_normal=load("res://tex/blood%d_n.png"%i)
+	d.texture_albedo=World.tx("blood%d.png"%i)
+	d.texture_normal=World.tx("blood%d_n.png"%i)
 	d.texture_orm=wetm
 	d.size=Vector3(s,.5,s)
 	d.modulate=Color(rnd(.55,.95),.45,.34)
@@ -275,8 +354,60 @@ func spurt(p:Vector3,d:Vector3,k:float)->void:
 		w.stain(q.x,q.z,rnd(.14,.34),0,.7)
 		if randf()<.35 and near(q,22):
 			decal(Vector3(q.x,w.h(q.x,q.z),q.z),w.normal(q.x,q.z),rnd(.25,.6))
+# --- acqua mossa: cerchi sulla superficie, corona di schizzi. Si spegne dalle impostazioni della grafica
+var onde:Array=[]
+var ondet:=0.0
+func onda(x:float,z:float,a:float)->void:
+	# oltre i trenta metri i cerchi non si vedono: far lavorare lo shader per loro sarebbe fatica buttata
+	if not g.ui.acqua or w.acque.is_empty() or not near(Vector3(x,g.cam.global_position.y,z),30): return
+	if onde.size()>=24: onde.pop_front()
+	onde.append(Vector4(x,z,ondet,a))
+func _onde(dt:float)->void:
+	if onde.is_empty(): return
+	ondet+=dt
+	if not g.ui.acqua: onde.clear()
+	while not onde.is_empty() and ondet-onde[0].z>3.6: onde.pop_front()
+	var a:=onde.duplicate()
+	var n:=a.size()
+	a.resize(24)
+	for i in range(n,24): a[i]=Vector4(0,0,-99,0)
+	for m in w.acque:
+		m.set_shader_parameter("onde",a)
+		m.set_shader_parameter("nonde",n)
+		m.set_shader_parameter("ora",ondet)
+	if n==0: ondet=0.0
+func spruzzo(p:Vector3,k:float)->void:
+	onda(p.x,p.z,clampf(k,.25,2.2))
+	if not near(p,80): return
+	var c:=Color(.36,.34,.29)
+	for i in int(18*k)+8:
+		var a:=randf()*TAU
+		var r:=rnd(.1,.55)
+		add("drop",p,Vector3(cos(a)*r*2.2,rnd(1.3,3.8),sin(a)*r*2.2)*sqrt(k),rnd(.007,.022)*sqrt(k),.005,rnd(.45,.95),c*rnd(1.0,1.7))
+	# la colonna sottile che sale dal buco
+	for i in int(9*k)+4: add("drop",p+rv(.015),Vector3(rnd(-.18,.18),rnd(2.4,5.2)*sqrt(k),rnd(-.18,.18)),rnd(.012,.030)*sqrt(k),.008,rnd(.6,1.1),c*1.35)
+	add("smoke",p+Vector3(0,.04,0),Vector3(rnd(-.2,.2),rnd(.4,.9),rnd(-.2,.2))*sqrt(k),.03,rnd(.10,.20)*sqrt(k),rnd(.25,.45),Color(.42,.41,.38),.16)
+# il fango non schizza come l'acqua: grumi opachi e pesanti, bassi, che ricadono subito
+func fango(p:Vector3,n:Vector3,k:float)->void:
+	var q:=sqrt(k)
+	for i in int(13*k)+3:
+		add("clod",p+rv(.02),(n*rnd(.7,3.4)+rv(1.0)+Vector3(0,rnd(0,.9),0))*q,rnd(.005,.019)*q,.004,rnd(.45,.95),dirt*rnd(.42,.80))
+	for i in 3:
+		add("clod",p,(n*rnd(.5,1.8)+rv(.6))*q,rnd(.022,.040)*q,.012,rnd(.4,.8),dirt*rnd(.45,.70))
+	if n.y>.35:
+		add("terra",p,Vector3.ZERO,rnd(.30,.50)*k,rnd(.45,.70)*k,rnd(.28,.45),dirt*.7,.85)
+	add("smoke",p,n*rnd(.3,.9)*k,.05,rnd(.16,.32)*k,rnd(.35,.7),dust*.8,.22)
 func impact(p:Vector3,n:Vector3,k:=1.0)->void:
 	if not near(p,110):
+		return
+	if g.ui.acqua:
+		var wl:=w.acqua(p.x,p.z)
+		if wl>p.y-.04:
+			spruzzo(Vector3(p.x,wl,p.z),.75*k)
+			if near(p,45): g.snd.play("acqua",p,.55,rnd(.9,1.15),5)
+			return
+	if w.sc.ground.wet>.4 and w.sc.ground.snow<.3 and p.y<w.h(p.x,p.z)+.5:
+		fango(p,n,k)
 		return
 	for i in int(7*k):
 		add("clod",p,n*rnd(1.2,4.8)*k+rv(1.3),rnd(.008,.03),.01,rnd(.5,1.1),dirt)
@@ -284,6 +415,84 @@ func impact(p:Vector3,n:Vector3,k:=1.0)->void:
 		add("smoke",p,n*rnd(.6,2.4)*k+rv(.35),.06,rnd(.3,.75)*k,rnd(.5,1.3),dust,.50)
 	if n.y>.35:
 		add("terra",p,Vector3.ZERO,rnd(.55,.95)*k,rnd(.8,1.2)*k,rnd(.45,.75),dirt.lerp(dust,.5),.9)
+# sparo di un pezzo d'artiglieria. o = bocca, d = direzione, k = calibro (1 = campagna).
+# I gas escono a mille metri al secondo: vampa, anello di fumo, onda che schiaccia l'erba, alza terra e polvere, apre un buco nella nebbia
+func sparo(o:Vector3,d:Vector3,k:float,own:bool)->void:
+	var gy:=w.gy(o.x,o.z,o.y)
+	var q:=sqrt(k)
+	var nr:=near(o,130)
+	add("flash",o+d*.3,d*4,.35*k,1.1*k,.07,Color(1.5,1.15,.75))
+	for i in int(9+5*k): add("vampa",o+d*rnd(.1,.9)*q,d*rnd(6,20)*q+rv(2.6),.22*q,rnd(.6,1.25)*q,rnd(.08,.19),Color(1.6,1.2,.78),.95)
+	light(o+d*.8,16*k,26*q,.11)
+	# fumo: getto in avanti e anello che si allarga attorno alla volata
+	for i in int(10+7*k): add("smoke",o+d*rnd(0,1.2),d*rnd(3,13)*q+rv(1.4),.25,rnd(1.2,2.6)*q,rnd(1.6,4.6),Color(.64,.62,.58),.46)
+	var u:=d.cross(Vector3.UP).normalized()
+	var v:=d.cross(u)
+	if nr: for i in 18:
+		var a:=i*TAU/18
+		add("smoke",o+d*.5+(u*cos(a)+v*sin(a))*.18,(u*cos(a)+v*sin(a))*rnd(3.4,4.6)*q+d*2.4,.12,rnd(.45,.85)*q,rnd(.7,1.4),Color(.70,.68,.64),.34)
+	# la terra sotto la volata: anello di polvere che corre via, zolle che saltano, schizzi se e' bagnata
+	var hh:=clampf(1.9-(o.y-gy)*.34,.35,1.5)
+	var wet:float=w.sc.ground.wet
+	var c:=Vector3(o.x+d.x*1.2,gy+.08,o.z+d.z*1.2)
+	for i in int(30*q*hh):
+		var a:=randf()*TAU
+		var e:=Vector3(cos(a),0,sin(a))
+		var s:=rnd(3.5,10.5)*q
+		var p:=c+e*rnd(.3,1.8)*q
+		p.y=w.gy(p.x,p.z,o.y)+.08
+		add("smoke",p,e*s+Vector3(d.x,0,d.z)*2.5+Vector3(0,rnd(.15,1.1),0),.22,rnd(1.0,2.4)*q,rnd(1.3,3.6),dust,lerpf(.62,.22,wet)*hh)
+	if nr:
+		for i in int(46*q*hh):
+			var a:=randf()*TAU
+			var r:=rnd(.4,4.2)*q
+			var p:=c+Vector3(cos(a),0,sin(a))*r
+			p.y=w.gy(p.x,p.z,o.y)+.03
+			add("clod",p,Vector3(cos(a)*rnd(.6,3.2),rnd(1.0,4.2)*(1.3-r*.16),sin(a)*rnd(.6,3.2))*q*.8,rnd(.008,.035),.01,rnd(.6,1.4),dirt*rnd(.7,1.2))
+		if wet>.35: for i in int(40*q): add("drop",c+Vector3(rnd(-2.5,2.5),0,rnd(-2.5,2.5)),Vector3(rnd(-2,2),rnd(1.5,5),rnd(-2,2)),rnd(.006,.016),.006,rnd(.5,1.1),Color(.30,.28,.24))
+		# coda e vomere che si piantano
+		var b:=Vector3(o.x-d.x*4.6,0,o.z-d.z*4.6)
+		b.y=w.gy(b.x,b.z,o.y)+.08
+		for i in int(8*q): add("smoke",b+rv(.4)*Vector3(1,0,1),Vector3(-d.x*rnd(.5,2.4),rnd(.3,1.2),-d.z*rnd(.5,2.4)),.18,rnd(.7,1.5),rnd(1.0,2.4),dust,lerpf(.5,.2,wet))
+	_buco(o+d*2.0*q,4.2*q)
+	# l'onda sposta cio' che e' leggero e assorda chi e' davanti
+	for r in g.deb:
+		if is_instance_valid(r):
+			var e:Vector3=r.global_position-o
+			var L:=e.length()
+			if L<7.0*q and L>.2:
+				r.freeze=false
+				r.sleeping=false
+				r.apply_central_impulse(e/L*r.mass*3.2*q/(1.0+L*.5)+Vector3(0,r.mass*.8,0))
+	if not own and g.pl.alive:
+		var L:float=g.pl.eye().distance_to(o)
+		g.pl.shake=maxf(g.pl.shake,clampf(5.5*k/(L+3),0,1.3))
+		if L<7*q: g.pl.shock=maxf(g.pl.shock,.20*(1-L/(7*q)))
+	w.gust(o.x+d.x*2,o.z+d.z*2,9.0*q)
+# buco nella nebbia: i gas la spingono via, poi si richiude piano
+var buchi:Array=[]
+func _buco(p:Vector3,r:float)->void:
+	if g.qi<1 or buchi.size()>3 or not near(p,90): return
+	var f:=FogVolume.new()
+	f.shape=RenderingServer.FOG_VOLUME_SHAPE_ELLIPSOID
+	var m:=FogMaterial.new()
+	m.density=-.25
+	m.edge_fade=.75
+	f.material=m
+	f.size=Vector3.ONE*.5
+	add_child(f)
+	f.global_position=p
+	buchi.append([f,m,0.0,r])
+func _aria(dt:float)->void:
+	for e in buchi.duplicate():
+		e[2]+=dt
+		var t:float=e[2]
+		var k:=1.0-exp(-t*5.0)
+		e[0].size=Vector3(2.0,1.35,2.0)*e[3]*k
+		e[1].density=-.25*clampf(1.0-(t-1.2)/3.8,0,1)
+		if t>5.0:
+			e[0].queue_free()
+			buchi.erase(e)
 func muzzle(p:Vector3,d:Vector3,k:=1.0,own:=false)->void:
 	add("flash",p+d*.05*k,d*1.5,.05*k,.10*k,.035,Color(1.5,1.25,.9))
 	add("flash",p+d*.12*k,d*2.5,.06*k,.21*k,.050,Color(1,.66,.32))
@@ -300,9 +509,8 @@ func muzzle(p:Vector3,d:Vector3,k:=1.0,own:=false)->void:
 		light(p+d*.3,2.6*k,7,.07)
 # suolo sotto un punto: gesso, fango, neve oppure acqua
 func soil(p:Vector3)->String:
-	for q in w.pools:
-		if absf(p.x-q[0])<q[2] and absf(p.z-q[1])<q[2]:
-			return "acqua"
+	# acqua solo dove si vede acqua: prima bastava essere nei pressi di una pozza, anche sul fango o a pozza svuotata
+	if w.acqua(p.x,p.z)>-1e8: return "acqua"
 	var g2:Dictionary=w.sc.ground
 	return "neve" if g2.snow>.3 else ("gesso" if g2.chalk>.5 else "fango")
 var frag:Array=[] # schegge roventi che lasciano una scia
@@ -323,10 +531,12 @@ func explode(p:Vector3,k:float,wet:float,small:=false)->void:
 			pl=Color(.46,.47,.50) if small else Color(.24,.225,.21)
 			fm=Color(.17,.165,.165)
 		"acqua":
-			pl=Color(.42,.42,.40)
+			pl=Color(.24,.235,.215)
 			c=Color(.20,.17,.13)
 	if k>1.3:
 		fm*=.55 # i pesanti fanno fumo nero
+	if su=="acqua":
+		for i in 4: onda(p.x+rnd(-.3,.3)*i,p.z+rnd(-.3,.3)*i,1.4+k)
 	light(p+Vector3(0,1.2,0),(34.0 if not small else 13.0)*k,30*q,.24)
 	# lampo
 	add("flash",p+Vector3(0,.5*k,0),Vector3.ZERO,.9*k,3.0*k,.075,Color(1,.86,.62))
@@ -364,9 +574,13 @@ func explode(p:Vector3,k:float,wet:float,small:=false)->void:
 	for i in int(15*m*(1.0-.45*wet)):
 		var a:=i*.42+randf()*.3
 		add("smoke",p+Vector3(cos(a),.10,sin(a))*.6*k,Vector3(cos(a),rnd(.01,.10),sin(a))*rnd(7,13)*k,.5,rnd(1.5,2.8)*k,rnd(1.0,2.3),dust,.70)
-	if wet>.4 or su=="acqua":
-		for i in int((34 if su!="acqua" else 110)*m):
-			add("drop",p,Vector3(rnd(-4,4),rnd(4,13),rnd(-4,4))*(1.0 if su!="acqua" else 1.25),rnd(.012,.035),.01,rnd(.8,1.8),Color(.20,.17,.13) if su!="acqua" else Color(.45,.44,.40))
+	if su=="acqua":
+		for i in int(110*m):
+			add("drop",p,Vector3(rnd(-4,4),rnd(4,13),rnd(-4,4))*1.25,rnd(.012,.035),.01,rnd(.8,1.8),Color(.45,.44,.40))
+	elif wet>.4 and su!="neve":
+		# grumi di fango, non gocce
+		for i in int(46*m):
+			add("clod",p+rv(.3),Vector3(rnd(-4,4),rnd(3,11),rnd(-4,4))*q,rnd(.018,.060),.02,rnd(.9,1.9),c*rnd(.45,.75))
 	if su=="neve":
 		for i in int(60*m):
 			add("smoke",p+rv(.8),Vector3(rnd(-6,6),rnd(2,10),rnd(-6,6))*q,.02,rnd(.03,.07),rnd(1.2,2.8),Color(.85,.87,.92),1.0)

@@ -488,7 +488,7 @@ func _pick(w:Dictionary)->Variant:
 			return best
 		for m in g.mgs:
 			if m.team!=team and m.gun!=null:
-				var p:=Vector3(m.x,m.y,m.gz)
+				var p:=Vector3(m.gx,m.y,m.gz)
 				var d:=o.distance_to(p)*.8
 				if d<bd and _arc(w,p) and g.w.los(o,p+Vector3(0,.2,0),self):
 					bd=d

@@ -23,7 +23,7 @@ void vertex(){
 void fragment(){
 	vec3 t=texture(td,lp.xy*.35+lp.z*.35).rgb;
 	vec3 c=mix(t*vec3(.80,.72,.60),vec3(.27,.25,.20)*(.55+t*1.3),chalk*step(.45,vr));
-	c*=(.65+.6*vr)*mix(1.1,.62,wet);c=mix(c,vec3(.6,.64,.7),snow*.5*step(.6,vr));
+	c*=(.65+.6*vr)*mix(1.1,.62,wet);c=mix(c,vec3(.64,.655,.69),snow*.5*step(.6,vr));
 	c*=mix(vec3(1.0),vec3(.42,.05,.035),clamp(bl*1.4,0.0,1.0));
 	// grana della terra anche sulle zolle: niente facce lisce
 	vec2 tx=texture(tn,lp.xy*.35+lp.z*.35).xy-.5;NORMAL=normalize(NORMAL+vec3(tx*1.5,0.0));

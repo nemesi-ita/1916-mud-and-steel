@@ -12,9 +12,14 @@ func jet(o:Vector3,d:Vector3,own,dt:float)->void:
 		own.fa-=1.0
 		var v:=rnd(18.5,22)
 		go.append({"p":o,"v":(d+FX.rv(.045))*v,"t":randf()*.02,"own":own})
+	# la vampa si schiaccia contro il primo ostacolo
+	var mx:=11.0
+	var gr:=g.w.ground_ray(o-d*.5,d,11.5)
+	if gr>0: mx=maxf(.3,gr-.5)
 	for i in maxi(3,roundi(dt*230)):
 		var t:=pow(randf(),.85)*.52
 		var L:=t*20
+		if L>mx: L=mx-randf()*.4;t=L/20.0
 		var z:=.022+t*.55
 		g.fx.add("flame",o+d*L+Vector3(0,-3.1*t*t,0)+FX.rv(z*.35),d*11,z*.7,z*1.6,rnd(.07,.15),Color(1.5,1.25,.9),.95)
 	own.fl2-=dt
@@ -31,10 +36,10 @@ func burst(p:Vector3,own)->void:
 	g.fx.light(p+Vector3(0,1,0),26,24,.5)
 	g.snd.play("gren",p,.9,.8,16)
 	for s in g.sol.duplicate():
-		if s.hp>0 and Vector2(s.x-p.x,s.z-p.z).length()<2.6:
+		if s.hp>0 and Vector2(s.x-p.x,s.z-p.z).length()<2.6 and g.w.los(p+Vector3(0,.2,0),Vector3(s.x,s.y+1.2,s.z)):
 			ignite(s,own)
 	var q:=g.pl
-	if q.alive and Vector2(q.x-p.x,q.z-p.z).length()<2.6:
+	if q.alive and Vector2(q.x-p.x,q.z-p.z).length()<2.6 and g.w.los(p+Vector3(0,.2,0),q.eye()):
 		ignite_p(3)
 func patch(x:float,z:float,k:=1.0)->void:
 	for q in pat:
@@ -107,6 +112,7 @@ func update(dt:float)->void:
 		q.t+=dt
 		q.v.y-=9.8*dt
 		q.v*=1.0-dt*.5
+		var pp:Vector3=q.p
 		q.p+=q.v*dt
 		var p:Vector3=q.p
 		var s:float=clampf(.09+q.t*.62,.1,.75)
@@ -115,16 +121,23 @@ func update(dt:float)->void:
 		if randf()<.10:
 			g.fx.add("smoke",p+Vector3(0,.4,0),Vector3(0,1.6,0),.3,rnd(1,2),rnd(1.5,3.5),Color(.05,.045,.04),.45)
 		var hit:=false
-		if q.t>.06:
+		# sotto quale tetto si trova la goccia: non passa solai ne' pareti
+		var ro:=0
+		var hp:=g.w.h(p.x,p.z)
+		if g.w.rfi(p.x,p.z)>0:
+			ro=absi(g.w.sotto(p.x,p.z,p.y-.5))
+			if p.y>=hp and g.w.clr(p.x,p.z,p.y)<0: hit=true
+		if not hit and p.y>=hp and not g.w.blocks.is_empty() and g.w.box_ray(pp,p)!=null: hit=true
+		if q.t>.06 and not hit:
 			for e in g.sol:
-				if e.hp>0 and e!=q.own and absf(e.x-p.x)<.55+s*.3 and absf(e.z-p.z)<.55+s*.3 and p.y>e.y-.1 and p.y<e.y+2.0 and (q.own==null or e.team!=q.own.team or randf()<.35):
+				if e.hp>0 and e!=q.own and absi(e.rm)==ro and absf(e.x-p.x)<.55+s*.3 and absf(e.z-p.z)<.55+s*.3 and p.y>e.y-.1 and p.y<e.y+2.0 and (q.own==null or e.team!=q.own.team or randf()<.35):
 					ignite(e,q.own)
 					hit=randf()<.5
 					break
 			var u:=g.pl
-			if u.alive and q.own!=u and absf(u.x-p.x)<.6 and absf(u.z-p.z)<.6 and p.y>u.y and p.y<u.y+1.9:
+			if u.alive and q.own!=u and absi(u.rm)==ro and absf(u.x-p.x)<.6 and absf(u.z-p.z)<.6 and p.y>u.y and p.y<u.y+1.9:
 				ignite_p(3.2)
-		if q.t>.1:
+		if q.t>.1 and not hit:
 			for e in g._tanks():
 				if not is_same(e[1],q.own) and e[0].distance_to(p)<.7:
 					g.blow_tank.call_deferred(e[1],q.own)
@@ -136,8 +149,8 @@ func update(dt:float)->void:
 			for e in g.w.inter:
 				if e.t=="deposito" and absf(e.x-p.x)<1.0 and absf(e.z-p.z)<1.0:
 					g._hurt_depot(e,.05)
-		if p.y<g.w.h(p.x,p.z):
-			if randf()<.55:
+		if p.y<hp:
+			if randf()<.55 and hp-p.y<.8:
 				patch(p.x,p.z)
 			hit=true
 		if not hit and q.t<2.6:

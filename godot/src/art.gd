@@ -1,6 +1,8 @@
 class_name Art
 # Artiglieria simulata: batterie con missioni, osservatori che devono vedere, aggiustamento, dispersione, colpi inesplosi
 const GUN={"field":{"p":.72,"ang":.33,"warn":.35,"sl":15.0,"sw":4.0,"rof":4.5,"shr":.55},"how":{"p":1.05,"ang":.85,"warn":2.0,"sl":11.0,"sw":5.0,"rof":8.0,"shr":.12},"heavy":{"p":1.55,"ang":.95,"warn":2.4,"sl":17.0,"sw":7.0,"rof":15.0,"shr":0.0},"mortar":{"p":1.25,"ang":1.25,"warn":1.6,"sl":6.0,"sw":5.0,"rof":11.0,"shr":0.0}}
+const SFUMO:=preload("res://shaders/scia_fumo.gdshader")
+const SSCIA:=preload("res://shaders/scia.gdshader")
 var g:Game
 var bat:Array=[]
 var sh:Array=[]
@@ -10,17 +12,19 @@ var sosT:=0.0
 var obsT:=6.0
 var creep:=0.0
 var dud:Array
+var coda:Array=[] # colpi della batteria in volo, con la durata vera della traiettoria
 static func rnd(a:float,b:float)->float:
 	return a+randf()*(b-a)
 func _init(game:Game)->void:
 	g=game
 	var id:String=g.sc.id
 	dud=[.30 if id=="somme_uk" else .14,.12]
+	if g.rov: dud.reverse()
 	creep=g.sc.field.get("creep",0.0)
 	for e in [[0,"field",4],[0,"how",2],[0,"heavy",2 if id.begins_with("verdun") else 1],[0,"mortar",1],[1,"field",4 if id=="somme_uk" else 3],[1,"how",2],[1,"heavy",1]]:
 		for i in e[2]:
 			var b:Dictionary=GUN[e[1]].duplicate()
-			b.side=e[0]
+			b.side=1-e[0] if g.rov else e[0]
 			b.k=e[1]
 			b.brg=rnd(-.35,.35)
 			b.cd=rnd(0,b.rof)
@@ -38,6 +42,11 @@ func curtain(x:float): # posizione della cortina mobile, o null
 	if creep<=0 or t<=-4 or g.atk!=0 or g.tgt!=-1:
 		return null
 	return maxf(g.w.line(x,1)-62-creep*maxf(0,t),g.w.line(x,-1)-96)
+# il comando sta in contropendenza, nascosto agli osservatori: raramente un colpo gli cade vicino
+func _scansa(side:int,ax:float,az:float)->float:
+	for q in g.w.hq:
+		if q.tm!=side and Vector2(ax-q.x,az-q.z-6.0*q.s).length()<15.0 and randf()<.92: ax=clampf(ax+(22.0 if ax>q.x else -22.0),-97,97)
+	return ax
 func fire(b:Dictionary,x:float,z:float,k:=1.0,sh1:=-1)->void:
 	var s:=1.0 if b.side else -1.0
 	var L:float=randfn(0,1)*b.sl*k
@@ -47,13 +56,14 @@ func fire(b:Dictionary,x:float,z:float,k:=1.0,sh1:=-1)->void:
 	var ax:=x+dx*L+dz*Q
 	var az:=z+dz*L-dx*Q
 	var w:=g.w
+	if k>0: ax=_scansa(b.side,ax,az)
 	var V:=Vector3(dx*cos(b.ang),-sin(b.ang),dz*cos(b.ang))
 	var y0:=w.h(ax,az)
 	var P:=Vector3(ax,y0,az)
 	var t:=70.0
 	while t>-14:
 		var q:=Vector3(ax,y0,az)-V*t
-		if q.y<w.h(q.x,q.z):
+		if w.clr(q.x,q.z,q.y)<0:
 			P=q
 			break
 		else:
@@ -78,7 +88,95 @@ func fire(b:Dictionary,x:float,z:float,k:=1.0,sh1:=-1)->void:
 		g.snd.incoming(P-V*16+Vector3(0,4,0),clampf(b.p*.72,.55,.95),g.rnd(.93,1.08),b.warn+.12,{"field":"inca","how":"incb","heavy":"incc","mortar":"incm"}[b.k])
 func ready(side:int,f:Callable=Callable())->Array:
 	return bat.filter(func(b):return b.side==side and b.cd<=0 and not b.busy and (f.is_null() or f.call(b)))
+func _coda(dt:float)->void:
+	for e in coda.duplicate():
+		e.t-=dt
+		if e.t<=e.b.warn+.12:
+			coda.erase(e)
+			var n:=sh.size()
+			fire(e.b,clampf(e.x,-1100,1100),clampf(e.z,-1100,1100),0.0,e.shr)
+			if sh.size()>n:
+				e.sh=sh[-1]
+				sh[-1].ob=e.get("ob")
+				sh[-1].cb=e.get("cb")
+				if not e.has("m"): sh[-1].dud=sh[-1].dud and randf()<.4
+# --- proietti visibili negli ultimi istanti: una macchia scura velocissima. La scia di fumo la lascia solo la spoletta a tempo,
+# che brucia polvere per tutto il volo; gli altri smuovono appena l'aria umida
+const VEL:={"field":290.0,"how":235.0,"heavy":245.0,"mortar":115.0}
+var sci:Array=[]
+var fumi:Array=[]
+func _fumo(s:Dictionary)->Variant:
+	if fumi.size()>13: return null
+	var m:=MeshInstance3D.new()
+	var q:=QuadMesh.new()
+	q.size=Vector2(1,1)
+	m.mesh=q
+	var mt:=ShaderMaterial.new()
+	mt.shader=SFUMO
+	mt.set_shader_parameter("sd",randf()*40.0)
+	var c:=Color(g.sc.look.fog).srgb_to_linear()*float(g.sc.look.bg)
+	# spoletta a tempo: fumo grigio della polvere che brucia; percussione: solo aria smossa e umidita' che condensa
+	var tm:bool=s.shr
+	var wet:float=g.sc.ground.wet
+	var cc:=c*.42 if tm else c*1.25
+	mt.set_shader_parameter("col",Vector3(cc.r,cc.g,cc.b))
+	m.material_override=mt
+	m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m.custom_aabb=AABB(Vector3(-140,-140,-140),Vector3(280,280,280))
+	g.add_child(m)
+	var e:={"m":m,"s":s,"p":s.p,"V":s.V,"v":float(VEL.get(s.b.k,240.0)),"t":0.0,"T":2.6 if tm else 1.3,"L":0.0,"w":.20 if tm else .16,"a":.62 if tm else .20+.16*wet}
+	fumi.append(e)
+	return e
+func _scie(dt:float)->void:
+	var c:=g.cam.global_position
+	var n:=0
+	for s in sh:
+		if s.t>1.0 or s.t<=0 or s.dud and s.t<.02: continue
+		var V:Vector3=s.V
+		var v:float=VEL.get(s.b.k,240.0)
+		var p:Vector3=s.p-V*v*s.t
+		if p.distance_to(c)>330: continue
+		if n>=sci.size():
+			if n>=10: break
+			var m:=MeshInstance3D.new()
+			var q:=QuadMesh.new()
+			q.size=Vector2(1,1)
+			m.mesh=q
+			var mt:=ShaderMaterial.new()
+			mt.shader=SSCIA
+			m.material_override=mt
+			m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			m.custom_aabb=AABB(Vector3(-40,-40,-40),Vector3(80,80,80))
+			g.add_child(m)
+			sci.append(m)
+		var m:MeshInstance3D=sci[n]
+		n+=1
+		m.visible=true
+		m.global_position=p
+		# lunga quanto la strada fatta in un sessantesimo di secondo: come la vede l'occhio
+		m.material_override.set_shader_parameter("dir",V*v*.020)
+		m.material_override.set_shader_parameter("wd",{"field":.042,"how":.080,"heavy":.080,"mortar":.115}.get(s.b.k,.06))
+		if not s.has("sm"): s.sm=_fumo(s)
+		if s.sm!=null: s.sm.p=p
+	# le scie restano nell'aria un paio di secondi, si allargano e svaniscono
+	for e in fumi.duplicate():
+		var alive:bool=sh.has(e.s)
+		if not alive: e.t+=dt
+		var k:float=1.0-e.t/e.T
+		if k<=0:
+			e.m.queue_free()
+			fumi.erase(e)
+			continue
+		if alive: e.L=minf(e.L+e.v*dt,e.v*.42)
+		e.m.global_position=e.p
+		var mt:ShaderMaterial=e.m.material_override
+		mt.set_shader_parameter("dir",e.V*maxf(e.L,.5))
+		mt.set_shader_parameter("wd",e.w*(1.0+1.6*(1.0-k)))
+		mt.set_shader_parameter("al",e.a*k)
+	for i in range(n,sci.size()): sci[i].visible=false
 func update(dt:float)->void:
+	_coda(dt)
+	_scie(dt)
 	var after:=g.t-g.zero
 	var w:=g.w
 	for b in bat:
@@ -161,18 +259,33 @@ func update(dt:float)->void:
 		m.t+=dt
 		if m.k=="cmd":
 			# tiro chiesto da un comandante: un primo colpo di aggiustamento, poi la batteria
-			if m.t<m.dl:
+			# il colpo parte prima di arrivare: il volo si vede dalla telecamera sul pezzo
+			var vol:float=Cmd.VOLO[m.ty]
+			if m.t<m.dl-vol:
 				continue
 			m.cd-=dt
 			if m.cd<=0:
+				var bt=g.cm.batt[m.side]
+				if bt.shells[m.ty]<=0:
+					m.done=true
+					continue
+				if not (m.side==0 and g.ui.ammo): bt.shells[m.ty]-=1
 				var q:Dictionary=m.q
 				var b:Dictionary=GUN[q.k].duplicate()
 				b.side=m.side
 				b.k=q.k
 				b.brg=rnd(-.2,.2)
-				b.sl*=.35
-				b.sw*=.5
-				fire(b,m.x+rnd(-q.w,q.w),m.z+rnd(-q.r,q.r),.8,q.shr)
+				# tiro osservato: il primo colpo serve ad aggiustare, gli altri cadono dove e' stato chiesto
+				var ag:=1.0 if m.n==q.c else .30
+				b.sl*=.30*ag
+				b.sw*=.45*ag
+				var s1:=1.0 if m.side else -1.0
+				var L1:float=randfn(0,1)*b.sl*.8
+				var Q1:float=randfn(0,1)*b.sw*.8
+				var px:float=m.x+rnd(-q.w,q.w)+sin(b.brg)*L1+s1*cos(b.brg)*Q1
+				var pz:float=m.z+rnd(-q.r,q.r)+s1*cos(b.brg)*L1-sin(b.brg)*Q1
+				coda.append({"t":vol,"b":b,"x":px if m.side==0 else _scansa(m.side,px,pz),"z":pz,"shr":q.shr,"n":m.ty,"m":m})
+				if m.side==0 and g.spe!=null: g.spe.sparato(coda[-1],q.c-m.n)
 				m.cd=(2.6 if m.n==q.c else q.gap*rnd(.6,1.4))
 				m.n-=1
 				if m.n<=0:
@@ -224,6 +337,12 @@ func _land(dt:float)->void:
 		if s.t>0:
 			keep.append(s)
 			continue
+		if s.get("cb")!=null:
+			if is_instance_valid(s.cb):
+				if s.dud: g.dud(s)
+				else: s.cb.vicino(s.p,s.b.p)
+			continue
+		if s.get("ob")!=null: s.ob.observed(s.p.x,s.p.z)
 		if absf(s.p.x)>98 or absf(s.p.z)>198:
 			g.snd.play("bmb_f",s.p,1.2,1,60)
 			continue

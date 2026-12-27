@@ -1,12 +1,13 @@
 class_name Env
 # Cielo, sole, nebbia volumetrica e resa finale di ogni fronte. I colori di base restano quelli di sc.look:
 # qui si decide come il motore li traduce, cioe' quale cielo, quanto contrasto e quale tinta
+# sunC e fog, se presenti, correggono il colore del dato: al tramonto rosso su rosso cancellava ogni stacco fra luce e ombra
 # u = ascissa del sole nel panorama (tools/godot/cielo.mjs): il cielo ruota finche' coincide con la luce
 const C:={
-	"somme_uk":{"sky":"alba","u":.5996,"ex":.74,"sun":1.75,"amb":.60,"bg":.80,"neb":.44,"aer":.34,"vol":.62,"con":1.13,"lift":Vector3(-.006,.000,.012),"gain":Vector3(1.03,1.0,.965),"gam":1.05,"mist":.5},
-	"somme_de":{"sky":"tramonto","u":.6047,"ex":.90,"sun":1.65,"amb":.70,"bg":.86,"neb":.70,"aer":.60,"con":1.10,"lift":Vector3(.000,.000,.012),"gain":Vector3(1.02,.99,.97),"gam":1.05,"mist":.8},
-	"verdun_de":{"sky":"pioggia","u":.4668,"ex":.92,"sun":1.55,"amb":.82,"bg":.95,"neb":.85,"aer":.55,"con":1.12,"lift":Vector3(-.004,.000,.008),"gain":Vector3(.985,1.0,1.025),"gam":1.06,"mist":.6},
-	"verdun_fr":{"sky":"pioggia","u":.4668,"ex":.90,"sun":2.1,"amb":.78,"bg":.92,"neb":.88,"aer":.50,"con":1.16,"lift":Vector3(-.006,-.004,.000),"gain":Vector3(1.02,1.0,.96),"gam":1.12,"mist":.8}}
+	"somme_uk":{"sky":"alba","u":.5996,"ex":.74,"sun":1.75,"amb":.60,"bg":.80,"neb":.40,"aer":.45,"vol":.55,"con":1.16,"lift":Vector3(-.004,-.002,.010),"gain":Vector3(1.0,.982,1.035),"gam":1.05,"mist":.5},
+	"somme_de":{"sky":"tramonto","u":.6047,"ex":.90,"sun":1.65,"amb":.70,"bg":.86,"neb":.42,"aer":.90,"vol":.50,"sunC":"#ffb67c","fog":"#857a7e","con":1.13,"lift":Vector3(-.004,.000,.014),"gain":Vector3(.985,1.0,1.045),"gam":1.05,"mist":.8},
+	"verdun_de":{"sky":"pioggia","u":.4668,"ex":.92,"sun":1.55,"amb":.82,"bg":.95,"neb":.80,"aer":.62,"con":1.19,"lift":Vector3(-.002,.000,.005),"gain":Vector3(1.045,1.0,.95),"gam":1.06,"mist":.6},
+	"verdun_fr":{"sky":"pioggia","u":.4668,"ex":.90,"sun":2.1,"amb":.78,"bg":.92,"neb":.84,"aer":.62,"con":1.23,"lift":Vector3(-.005,-.004,.002),"gain":Vector3(1.01,.985,1.0),"gam":1.12,"mist":.8}}
 static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk")->Dictionary:
 	var k:Dictionary=C.get(id,C.somme_uk)
 	var hi:=q>1
@@ -14,10 +15,15 @@ static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk")->Dictionary:
 	var we:=WorldEnvironment.new()
 	var e:=Environment.new()
 	var sky:=Sky.new()
-	var pm:=PanoramaSkyMaterial.new()
-	pm.panorama=load("res://sky/%s.hdr"%k.sky)
-	pm.energy_multiplier=L.bg*k.bg
+	var pm:=ShaderMaterial.new()
+	pm.shader=load("res://shaders/cielo.gdshader")
+	pm.set_shader_parameter("giorno",load("res://sky/%s.hdr"%k.sky))
+	pm.set_shader_parameter("nubi",load("res://sky/pioggia.hdr"))
+	pm.set_shader_parameter("eg",L.bg*k.bg)
+	pm.set_shader_parameter("en",.62)
 	sky.sky_material=pm
+	# il cielo cambia piano: i riflessi si aggiornano un pezzetto per volta
+	sky.process_mode=Sky.PROCESS_MODE_INCREMENTAL
 	sky.radiance_size=Sky.RADIANCE_SIZE_128
 	e.background_mode=Environment.BG_SKY
 	e.sky=sky
@@ -38,7 +44,7 @@ static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk")->Dictionary:
 	e.ssil_enabled=q>2
 	e.ssil_intensity=.8
 	e.ssr_enabled=hi
-	e.ssr_max_steps=40
+	e.ssr_max_steps=26
 	e.ssr_fade_in=.2
 	e.ssr_fade_out=2.5
 	e.glow_enabled=true
@@ -46,7 +52,7 @@ static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk")->Dictionary:
 	e.glow_bloom=.015
 	e.glow_hdr_threshold=1.25
 	e.glow_blend_mode=Environment.GLOW_BLEND_MODE_ADDITIVE
-	var fc:=Color(L.fog)
+	var fc:=Color(k.get("fog",L.fog))
 	e.fog_enabled=true
 	e.fog_mode=Environment.FOG_MODE_EXPONENTIAL
 	e.fog_light_color=fc
@@ -73,7 +79,7 @@ static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk")->Dictionary:
 	p.add_child(we)
 	var s:=DirectionalLight3D.new()
 	s.look_at_from_position(d*50,Vector3.ZERO)
-	s.light_color=Color(L.sunC)
+	s.light_color=Color(k.get("sunC",L.sunC))
 	s.light_energy=L.sunI*.62*k.sun
 	s.light_angular_distance=(.55 if L.sunI>2 else 1.6) if q>2 else 0.0
 	# vol: il controluce non deve nascondere chi avanza (misurato con vista in dev/test.gd)
@@ -81,7 +87,7 @@ static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk")->Dictionary:
 	s.shadow_enabled=true
 	var i:=clampi(q,0,3)
 	s.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if hi else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	s.directional_shadow_max_distance=[45.0,60.0,80.0,95.0][i]
+	s.directional_shadow_max_distance=[45.0,60.0,74.0,95.0][i] # con la penombra morbida accorciarle costa di piu', non di meno
 	s.directional_shadow_split_1=.08
 	s.directional_shadow_split_2=.22
 	s.directional_shadow_split_3=.5
@@ -92,7 +98,7 @@ static func make(p:Node3D,L:Dictionary,q:int,id:="somme_uk")->Dictionary:
 	# ombre di contatto: solo dove la qualita' lo consente
 	s.shadow_contact_shadows_allow=hi
 	p.add_child(s)
-	return {"env":e,"sun":s,"d":d,"exp":e.tonemap_exposure,"grade":k,"in":0.0,"out":0.0}
+	return {"env":e,"cielo":pm,"sun":s,"d":d,"exp":e.tonemap_exposure,"grade":k,"in":0.0,"out":0.0}
 # cinema: nessun obiettivo di fotogrammi al secondo. Le impostazioni sono globali, quindi si rimettono anche a posto
 static func cinema(E:Dictionary,on:bool)->void:
 	var e:Environment=E.env
@@ -113,7 +119,7 @@ static func mist(p:Node3D,L:Dictionary,k:Dictionary,hmap:Texture2D)->FogVolume:
 	f.size=Vector3(110,16,110)
 	var m:=ShaderMaterial.new()
 	m.shader=load("res://shaders/mist.gdshader")
-	var c:=Color(L.fog).lerp(Color.WHITE,.35)
+	var c:=Color(k.get("fog",L.fog)).lerp(Color.WHITE,.35)
 	m.set_shader_parameter("hmap",hmap)
 	m.set_shader_parameter("col",Vector3(c.r,c.g,c.b))
 	m.set_shader_parameter("k",(.006+L.fogH*.45)*k.mist)

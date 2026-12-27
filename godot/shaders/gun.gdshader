@@ -12,7 +12,7 @@ uniform float wz=-9.0; // davanti a questa quota niente legno
 uniform float wood_f=-1.0; // -1 da texture, 0 tutto metallo, 1 tutto legno
 uniform vec3 wa=vec3(.040,.017,.0075);uniform vec3 wb=vec3(.225,.100,.040); // noce scuro e chiaro
 uniform vec3 steel=vec3(.060,.066,.076);uniform float white=0.0; // acciaio brunito o lasciato lucido
-uniform float mean=.18;uniform float wear=.5;uniform float mud=.18;uniform vec3 mudc=vec3(.10,.075,.045);uniform float wet=.2;
+uniform float mean=.18;uniform float rmin=.16;uniform float mk=1.0;uniform float wear=.5;uniform float mud=.18;uniform vec3 mudc=vec3(.10,.075,.045);uniform float wet=.2;
 instance uniform float blood=0.0;
 varying vec3 p;varying vec3 on;
 float h3(vec3 q){q=fract(q*.3183099+.1);q*=17.0;return fract(q.x*q.y*q.z*(q.x+q.y+q.z));}
@@ -52,6 +52,6 @@ void fragment(){
 	// rilievo fine: pori del legno e segni di lima
 	vec3 bu=vec3(pore-.5,d-.5,n3(p*310.0+3.0)-.5)*nr*(wd>.5?.16:.055);
 	if(!has_n)NORMAL=normalize(NORMAL+(VIEW_MATRIX*vec4(bu,0.0)).xyz);
-	ALBEDO=o;ROUGHNESS=clamp(R-.10*wet*(1.0-wd),.16,1.0);METALLIC=clamp(Me,0.0,1.0);SPECULAR=mix(.5,.34,wd);
+	ALBEDO=o;ROUGHNESS=clamp(R-.10*wet*(1.0-wd),mix(rmin,.16,wd),1.0);METALLIC=clamp(Me*mk,0.0,1.0);SPECULAR=mix(.5,.34,wd);
 	AO=clamp(.45+.6*rel,.45,1.0);AO_LIGHT_AFFECT=.25;
 }

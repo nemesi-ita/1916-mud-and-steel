@@ -18,7 +18,7 @@ void fragment(){
 	vec3 c=(crat(p,9.0,.75)+crat(p*mat2(vec2(.8,.6),vec2(-.6,.8))+31.0,15.0,.7))*shell*smoothstep(900.0,250.0,dst);
 	vec3 ch=vec3(.47,.435,.35)*(.45+.75*med);a=mix(a*vec3(1.0,.93,.82),ch*(.45+a*1.8),chalk*smoothstep(.5,.62,big)*.3);
 	float gr=grass*smoothstep(.30,.48,big*.5+hug*.3+med*.3)*(1.0-c.z*.8),sn=snow*1.6*smoothstep(.34,.56,med*.55+big*.45+hug*.2-length(c.xy)*.5);float w=clamp(snow>.3?sn:gr,0.0,1.0);
-	vec3 b=mix(texture(tb,p*.5).rgb,texture(tb,p*.09).rgb,.5);b=snow>.3?vec3(.60,.64,.70)*(.72+.38*b):b*vec3(.80,.90,.52)*(.8+.4*hug);a=mix(a,b,w);
+	vec3 b=mix(texture(tb,p*.5).rgb,texture(tb,p*.09).rgb,.5);b=snow>.3?vec3(.665,.680,.705)*(.68+.34*b):b*vec3(.80,.90,.52)*(.8+.4*hug);a=mix(a,b,w);
 	a*=mix(1.0,.48,wet*.35*(1.0-w))*(1.0-.35*c.z*(1.0-snow*.5));if(wet>.25)a*=mix(1.14,.60,clamp(wet*.75+(med-.5)*1.1+(big-.5)*.5-.12,0.0,1.0)*(1.0-w));
 	NORMAL=normalize(NORMAL+(VIEW_MATRIX*vec4(-c.x,0.0,-c.y,0.0)).xyz);ALBEDO=a;ROUGHNESS=mix(mix(.9,.6,wet),.9,w);SPECULAR=.25;
 }

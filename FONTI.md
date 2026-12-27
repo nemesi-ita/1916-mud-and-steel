@@ -93,3 +93,39 @@ La cartella `godot` contiene una copia del gioco rifatta per Godot 4.8, con gli 
 - A7V: 7,34 per 3,1 per 3,3 m, un 57 mm Maxim-Nordenfelt e sei mitragliatrici, almeno 18 uomini, esordio il 21 marzo 1918: [Wikipedia](https://en.wikipedia.org/wiki/A7V), [Tank Museum](https://tankmuseum.org/action-debut-of-the-a7v-tank/).
 - 3,7 cm TAK 1918, primo cannone anticarro tedesco (agosto 1918): [Wikipedia](https://en.wikipedia.org/wiki/3.7_cm_TAK_1918).
 - Le forme dei carri e dei pezzi sono semplificate; profili, posizione delle armi e mimetica sono ricostruzioni.
+
+## Batterie, periscopi e proietti (26 dicembre 2026)
+
+- **Obice inglese da 6 pollici 26 cwt**: 10 serventi, 45,4 kg il proietto, da 0 a 45 gradi, 2 colpi al minuto. [Wikipedia](https://en.wikipedia.org/wiki/BL_6-inch_26_cwt_howitzer); ruoli numerati dei serventi: [British Artillery](https://britishartillery.co.uk/6inchsheet.htm)
+- **155 C Schneider**: 43 kg, da 0 a 42 gradi, 3 colpi al minuto, freno sotto la canna. [Wikipedia](https://en.wikipedia.org/wiki/Canon_de_155_C_mod%C3%A8le_1917_Schneider). Il numero dei serventi non è riportato: nel gioco sono 8, **per ipotesi**.
+- **15 cm sFH 13**: 42 kg, da -4 a 45 gradi, 7 cariche, 3 colpi al minuto. [Wikipedia](https://en.wikipedia.org/wiki/15_cm_sFH_13). Anche qui 8 serventi **per ipotesi**.
+- **Pezzi da campagna**: 75 Mle 1897, 6 serventi ([Wikipedia](https://en.wikipedia.org/wiki/Canon_de_75_mod%C3%A8le_1897)); 18 libbre, 6 al pezzo ([Wikipedia](https://en.wikipedia.org/wiki/Ordnance_QF_18-pounder)); 7,7 cm FK 96 n.A., 5 ([Wikipedia](https://en.wikipedia.org/wiki/7.7_cm_FK_96_n.A.)).
+- **Puntamento indiretto**: cannocchiale panoramico sui paletti per la direzione, livella e clinometro per l'alzo, tavole di tiro. [Western Front Association](https://www.westernfrontassociation.com/world-war-i-articles/2008/september/the-control-of-british-artillery-fire-on-the-western-front-in-the-great-war/)
+- **Proietti visibili in volo**: raro ma testimoniato per gli obici. [Imperial War Museum](https://www.iwm.org.uk/podcasts/voices-of-the-first-world-war/ep-32-gunners). La scia di fumo della spoletta a tempo, che brucia polvere durante il volo, **non** ha trovato conferma in queste fonti: è una deduzione da come funzionava.
+- **Adattamenti**: la batteria è calcolata a 3.200 metri ma nel paesaggio sta a circa 900; il caricamento degli obici dura 11-13 secondi invece dei 20-30 reali; velocità iniziali scelte perché alzo e durata tornino a quella distanza, senza resistenza dell'aria.
+
+## Volti, meteo e mischia (26 dicembre 2026, notte)
+
+- **Volti**: corpo, lineamenti e pelli di [MakeHuman](http://www.makehumancommunity.org/) (CC0), gia' presenti nel progetto. Forme, rughe, barba e baffi sono costruiti per il gioco: nessun viso e' quello di una persona reale. Non sono stati aggiunti modelli CC BY.
+- **Suoni**: passi su terra e neve e tuono sono sintetizzati (`tools/godot/passi.py`).
+- **Tempo che cambia**: gli stati di partenza seguono i dati gia' usati per ogni fronte (mattina serena sulla Somme, neve a tratti a Caures, nebbia a Douaumont). I passaggi successivi, pioggia e temporali compresi, sono **verosimili ma inventati**.
+- **Colpi di lama**: numero di coltellate e reazioni alle ferite sono scelte di gioco, non dati storici.
+- **Pistola nella fondina, mano sola**: resa plausibile dell'epoca, non ricavata da un manuale.
+
+## Granate difettose e trincee ricostruite (26 dicembre 2026)
+
+- **Mills No. 5**: scoppi prematuri e una sicura mal progettata, che poteva sfilarsi con poco. [Wikipedia](https://en.wikipedia.org/wiki/Mills_bomb). Leve difettose e percussore modificato dal 1916: [Great War Forum](https://www.greatwarforum.org/topic/282085-prematures/), discussione di appassionati, non fonte ufficiale.
+- **F1 francese**: allumatore a percussione modello 1915 con tubi di cartone, sostituiti dall'ottone nel 1916. [Wikipedia](https://en.wikipedia.org/wiki/F1_grenade_(France)). Che l'umido li facesse cilecca più spesso è una **deduzione**.
+- **Granata tedesca a manico, modello 1915**: innesco a frizione tirato da una cordicella, miccia da 5,5 o 7 secondi. [Wikipedia](https://en.wikipedia.org/wiki/Stielhandgranate). Il cedimento con l'umido è documentato per la granata a disco dello stesso anno, non per questa.
+- **Quantità**: nessuna fonte trovata riporta percentuali di guasto. Quelle del gioco (dall'8 all'11 per cento, più alte col terreno bagnato) sono **una stima**.
+- **Granate ributtate**: rischio noto delle micce lunghe; quanto spesso succeda nel gioco è una scelta.
+- **Spinta dei proiettili**: ridotta alla quantità di moto reale di una pallottola di fucile, circa 10 newton per secondo.
+- **Trincee ricostruite**: il terreno è quello vero, i tracciati nuovi sono **inventati** (`node tools/godot/run.mjs tools/godot/world.mjs fronte 1` oppure `2`, un fronte alla volta).
+- **Suoni dell'acqua**: sintetizzati (`tools/godot/sfx3.mjs`).
+
+## Fazione opposta (27 dicembre 2026)
+
+- **Thiepval, 1° luglio 1916**: la Schwaben Redoubt era difesa dalla 26ª Divisione di riserva; la 36ª Divisione la prese al mattino e la perse dopo il tramonto. [Wikipedia](https://en.wikipedia.org/wiki/Schwaben_Redoubt). Le fonti non concordano sui singoli reggimenti attorno al villaggio: nel gioco compare solo la divisione.
+- **Bosco di Caures**: circa 1.200 uomini del 56° e 59° battaglione cacciatori, un centinaio sfuggito a morte o cattura, Driant ucciso il 22 febbraio. [Wikipedia](https://en.wikipedia.org/wiki/Battle_of_Bois_des_Caures), [Ministère des Armées](https://www.defense.gouv.fr/chemins-memoire/histoire-memoires/ressources-historiques/premiere-guerre-mondiale/combattre-combats/fronts-11).
+- **Douaumont, 24 ottobre 1916**: assalto alle 11:40 nella nebbia, forte ripreso in poche ore. [Anciens du RICM](https://www.anciens-du-ricm.org/2020/2-actu/7-salonlecture/doc/2020.10.24-douaumont.pdf), [Herodote](https://www.herodote.net/histoire/evenement.php?jour=19160221). I reparti tedeschi sulla linea non sono stati trovati: il gioco scrive solo "Fanteria della 5ª Armata".
+- **Dopo la difesa**: ripiegare di linea in linea e contrattaccare è una **scelta di gioco**, non il racconto di quelle giornate.

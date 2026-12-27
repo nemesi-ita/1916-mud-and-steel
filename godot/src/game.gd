@@ -28,6 +28,51 @@ var t:=0.0
 var zero:=30.0
 var sol:Array[Sol]=[]
 var rag:Array[Dictionary]=[]
+# i morti restano sul campo a centinaia: chi e' fermo si guarda solo se serve, e si trova dalla casella in cui giace
+var mossi:Array=[] # corpi che si muovono o soffrono ancora
+var celle:={} # casella di sei metri -> corpi fermi nel raggio di tre
+var rgi:=0
+var tolti:=0 # corpi levati dal campo per far posto
+func _posa(r:Dictionary,c:Vector3)->void:
+	r.zz=true
+	r.cp=c
+	r.b.riposa()
+	r.ce=[]
+	for a in range(floori((c.x-3.0)/6.0),floori((c.x+3.0)/6.0)+1): for b in range(floori((c.z-3.0)/6.0),floori((c.z+3.0)/6.0)+1):
+		var k:=Vector2i(a,b)
+		if not celle.has(k): celle[k]=[]
+		celle[k].append(r)
+		r.ce.append(k)
+func _desta(r:Dictionary)->void:
+	if not r.has("zz"): return
+	r.erase("zz")
+	r.erase("cf")
+	for k in r.ce:
+		var l:Array=celle.get(k,[])
+		for i in l.size():
+			if is_same(l[i],r):
+				l.remove_at(i)
+				break
+	r.erase("ce")
+	mossi.append(r)
+# i corpi fermi che un raggio puo' incontrare: si seguono le caselle, non tutto il campo
+func _lungo(o:Vector3,d:Vector3,L:float)->Array:
+	var out:=[]
+	if celle.is_empty(): return out
+	rgi+=1
+	var h:=Vector2(d.x,d.z).length()
+	var n:=ceili(L*h/4.0)
+	var lk:=Vector2i(99999,0)
+	for i in n+1:
+		var t:=minf(L,i*4.0/maxf(h,.01))
+		var k:=Vector2i(floori((o.x+d.x*t)/6.0),floori((o.z+d.z*t)/6.0))
+		if k==lk: continue
+		lk=k
+		for r in celle.get(k,[]):
+			if r.get("rg",-1)!=rgi:
+				r.rg=rgi
+				out.append(r)
+	return out
 var mgs:Array[Dictionary]=[]
 var nades:Array=[]
 var flares:Array=[]
@@ -48,6 +93,11 @@ var farT:=1.0
 var rt:=14.0
 var rd:=6.0
 var lamp:OmniLight3D
+const Umano:=preload("res://src/umano.gd")
+var um:Umano # gesti, trasporto dei caduti, resa, carica
+const OUTS:=["evac","resa","pris"] # chi non combatte piu'
+const Orizz:=preload("res://src/orizz.gd")
+var oz:Orizz # boschi, rovine, fumi e meteo oltre il campo
 var lt:=0.0
 var smT:=0.0
 var lastSay:=-9.0
@@ -69,15 +119,26 @@ func setup(scn:String,quality:int,q:Dictionary,s:Snd,u,cls:String,arm:String)->v
 	ui=u
 	SBody.lodk=Q.lod
 	fer=Fer.new(self)
+	um=Umano.new(self)
 	w=World.new()
 	add_child(w)
 	w.load_world(scn,Q)
 	sc=w.sc
+	rov=sc.get("rov",false)
+	if rov:
+		stage="def"
+		atk=1
+		own=-1
+		tgt=1
+		sg=-1.0
 	gsc=sc
 	env=Env.make(self,sc.look,qi,sc.id)
 	Env.cinema(env,Q.get("cin",false))
 	if qi>1:
 		mist=Env.mist(self,sc.look,env.grade,w.hmap)
+	oz=Orizz.new()
+	add_child(oz)
+	oz.setup(w,sc.look,sc.id,qi)
 	SBody.prep(sc,Q.i>1)
 	fire_=Fire.new()
 	fire_.g=self
@@ -101,21 +162,36 @@ func setup(scn:String,quality:int,q:Dictionary,s:Snd,u,cls:String,arm:String)->v
 	add_child(fx)
 	fx.setup(self)
 	lamp=OmniLight3D.new()
-	lamp.light_color=Color(1,.62,.30)
+	# fiamma di candela vista da un occhio che si e' abituato: calda, non arancione
+	lamp.light_color=Color(1,.76,.50)
+	lamp.light_size=.055
+	lamp.shadow_blur=1.8
 	lamp.omni_range=7.5
 	lamp.shadow_enabled=qi>1
 	lamp.visible=false
 	add_child(lamp)
+	_wicks()
+	mt=Meteo.new(self,bool(ui.meteo))
+	# solo muscoli e ossa: teschio, cervello, occhi, mani e piedi non devono uscire da una ferita qualsiasi
 	for m in World.model_mesh("goreskel"):
-		gibmesh[gibmesh.size()]=m
+		var gn2:String=(m[0].resource_name as String).to_lower()
+		if "muscles" in gn2 or "bone_" in gn2 or "buttocks" in gn2: gibmesh[gibmesh.size()]=m
 	for k in w.mgx:
 		for x in w.mgx[k]:
 			_add_mg(k,x)
 	var def:int=Q.def
 	for i in def:
-		var em:=mgs.filter(func(m):return m.team==1 and m.k!=-3)
-		_spawn_def(em[i] if i<mini(3,em.size()) else null,true,-2 if i>=def*.72 else -1)
+		var em:=mgs.filter(func(m):return m.team==1-atk and absi(m.k)!=3)
+		_spawn_def(em[i] if i<mini(3,em.size()) else null,true,(-2 if i>=def*.72 else -1)*(-1 if rov else 1))
+	if rov:
+		# la prima ondata e' gia' ammassata nella trincea di fronte
+		var n0:=int(Q.att)
+		for i in int(n0*.42):
+			_spawn_wave()
+			sol[-1].wait=rnd(0,6)
+		waves=[int(n0*.16),int(n0*.42),int(n0*.50)]
 	for m in mgs:
+		if rov: break
 		if m.team==0:
 			var a:=_mk(0,m.x,m.z,PI)
 			if a:
@@ -124,8 +200,8 @@ func setup(scn:String,quality:int,q:Dictionary,s:Snd,u,cls:String,arm:String)->v
 				a.mg=m
 				a.brave=1
 		break
-	for i in Q.att:
-		var a0:=_spawn_att(true)
+	if not rov:
+		for i in Q.att: _spawn_att(true)
 	fer.refill(true)
 	for i in int(sc.ground.get("dead",6)*Q.dead):
 		_old_body()
@@ -133,6 +209,7 @@ func setup(scn:String,quality:int,q:Dictionary,s:Snd,u,cls:String,arm:String)->v
 		_patient(p,0 if p.z>0 else 1)
 	for e in w.racks:
 		_rack(e[0],e[1],e[2])
+	cm=Cmd.new(self)
 	pl=Player.new()
 	add_child(pl)
 	pl.setup(self,cls,arm)
@@ -140,7 +217,7 @@ func setup(scn:String,quality:int,q:Dictionary,s:Snd,u,cls:String,arm:String)->v
 	gn=Guns.new(self)
 	gn.place()
 	_spawn_tanks()
-	cm=Cmd.new(self)
+	um.nurses()
 	cm.officers(true)
 	gas=Gas.new(self)
 	camp=true
@@ -170,7 +247,7 @@ func _add_mg(k:int,x:float)->void:
 	var type:String=(sc.def if team else sc.att).mg
 	var d:=-1.0 if k>0 else 1.0
 	var z0:=w.tc(x,k)
-	var gz:=z0+d*1.42
+	var gz:=z0+d*1.56
 	var y:=w.h(x,gz)-.06
 	var n:=Node3D.new()
 	add_child(n)
@@ -189,7 +266,7 @@ func _add_mg(k:int,x:float)->void:
 			m.position+=Vector3(0,-.46 if top else 0.0,.10)
 			H=.46
 	elif type=="vickers":
-		var m:Node3D=load("res://models/vickers.glb").instantiate()
+		var m:Node3D=World.scn("vickers").instantiate()
 		arm.add_child(m)
 		m.position=Vector3(0,0,-.12)
 		var b:=MeshInstance3D.new()
@@ -201,19 +278,19 @@ func _add_mg(k:int,x:float)->void:
 			m.mesh=SBody.M(e[0])
 			e[1].add_child(m)
 	arm.position.y=H
-	mgs.append({"k":k,"team":team,"type":type,"x":x,"z":z0+d*.66,"gz":gz,"y":y+H,"n":n,"arm":arm,"dir":PI if d<0 else 0.0,"gun":null,"t":0.0,"b":0,"q":null,"yaw":PI if d<0 else 0.0,"pit":0.0,"cap":24 if type=="hotchkiss" else 250,"ammo":24 if type=="hotchkiss" else 250,"belts":14 if type=="hotchkiss" else 4,"heat":0.0,"jam":0.0,"rl":0.0,"rl0":1.0,"flip":false,"H":H,"x0":x,"bk":k in [-1,-3]})
+	mgs.append({"k":k,"team":team,"type":type,"x":x,"z":z0+d*.80,"gx":x,"gz":gz,"k0":k,"bk0":k in w.forti,"y":y+H,"n":n,"arm":arm,"dir":PI if d<0 else 0.0,"gun":null,"t":0.0,"b":0,"q":null,"yaw":PI if d<0 else 0.0,"pit":0.0,"cap":24 if type=="hotchkiss" else 250,"ammo":24 if type=="hotchkiss" else 250,"belts":14 if type=="hotchkiss" else 4,"heat":0.0,"jam":0.0,"rl":0.0,"rl0":1.0,"flip":false,"H":H,"x0":x,"bk":k in w.forti})
 func aim_mg(m:Dictionary)->void:
 	m.arm.rotation=Vector3(m.pit,ang(m.yaw-m.dir),0)
 func burst(m:Dictionary,s,yaw:float,pit:float,spr:float)->void:
 	var d:=Vector3(sin(yaw)*cos(pit)+(randf()+randf()-1)*spr,sin(pit)+(randf()+randf()-1)*spr*.8,cos(yaw)*cos(pit)+(randf()+randf()-1)*spr).normalized()
-	var o:=Vector3(m.x,m.y+.03,m.gz)+d*(1.5 if m.bk and not m.flip else .86)
+	var o:=Vector3(m.gx,m.y+.03,m.gz)+d*(1.5 if m.bk and not m.flip else .86)
 	fx.muzzle(o,d,1.25,s==pl)
 	snd.play(Snd.GUN.get(m.type,"vic"),o,.80,1.0,25)
 	fire(o,d,s,0,1.15)
 	if s==pl or randf()<.3:
-		_casing(o-d*.75,m.yaw)
-func _casing(p:Vector3,yaw:float,k:=1.0)->void:
-	fx.casing(p,Vector3(-cos(yaw)*rnd(1,2),rnd(1.0,1.9),sin(yaw)*rnd(1,2)),k)
+		_casing(o-d*.75,m.yaw,1.0,true)
+func _casing(p:Vector3,yaw:float,k:=1.0,fissa:=false)->void:
+	fx.casing(p,Vector3(-cos(yaw)*rnd(1,2),rnd(1.0,1.9),sin(yaw)*rnd(1,2)),k,fissa)
 # --- creazione
 func _mk(team:int,x:float,z:float,yaw:float)->Sol:
 	var k:Dictionary=sc.def if team else sc.att
@@ -222,6 +299,7 @@ func _mk(team:int,x:float,z:float,yaw:float)->Sol:
 	s.x=x
 	s.z=z
 	s.y=w.h(x,z)
+	s.rm=w.sotto(x,z,s.y)
 	s.yaw=yaw
 	s.want=yaw
 	s.cd=rnd(.5,4)
@@ -246,7 +324,8 @@ func _mk(team:int,x:float,z:float,yaw:float)->Sol:
 	return s
 # alcuni modelli hanno tacca e mirino fuori asse: li si riporta sulla linea dell'occhio
 static func _aim_fix(n:String,s:Node3D)->Node3D:
-	var e:Array=({"chauchat":[.0070,-.0175],"lebel":[.0064,.0062]}).get(n,[])
+	# misurato sui modelli: centro della tacca e lama del mirino cadono tutti e due sullo zero
+	var e:Array=({"chauchat":[.0196,.0031],"lebel":[.0003,.0002]}).get(n,[])
 	if e.is_empty():
 		return s
 	var o:=Node3D.new()
@@ -255,22 +334,37 @@ static func _aim_fix(n:String,s:Node3D)->Node3D:
 	o.add_child(s)
 	return o
 static var gsc:Dictionary={}
+static var gtpl:={} # un modello pronto per arma: agli altri uomini basta una copia
+static var gtsc:={}
 static func weapon_node(n:String)->Node3D:
+	if not is_same(gtsc,gsc):
+		for k in gtpl: gtpl[k].free()
+		gtpl.clear()
+		gtsc=gsc
+	if not gtpl.has(n): gtpl[n]=_weapon_new(n)
+	return gtpl[n].duplicate()
+func _exit_tree()->void:
+	for k in gtpl: gtpl[k].free()
+	gtpl.clear()
+	gtsc={}
+static func _weapon_new(n:String)->Node3D:
 	var o:=_weapon_raw(n)
 	if not gsc.is_empty():
 		Arms.skin(n,o,gsc)
 		var c:=Arms.sling(n,o)
 		if c:
 			o.add_child(c)
+		var mi:=Arms.sights(n)
+		if mi: o.add_child(mi)
 	return o
 static func _weapon_raw(n:String)->Node3D:
 	if n=="lance":
 		var m:=MeshInstance3D.new()
 		m.mesh=SBody.M("lance")
 		return m
-	var s:Node3D=load("res://models/%s.glb"%("smle2" if n=="smle" else n)).instantiate()
+	var s:Node3D=World.scn(("smle2" if n=="smle" else n)).instantiate()
 	if n=="smle":
-		var bb:Node3D=load("res://models/smle2b.glb").instantiate()
+		var bb:Node3D=World.scn("smle2b").instantiate()
 		bb.position=Vector3(0,-.016,-.946)
 		s.add_child(bb)
 	if n in ["smle","lewis","chauchat","webley","luger"]:
@@ -321,7 +415,7 @@ static func _weapon_raw(n:String)->Node3D:
 				a.albedo_color={"lebel":Color(.52,.44,.38),"g98":Color(.85,.78,.72)}[n]
 				wmats[n]=a
 			mi.material_override=wmats[n]
-		var b:Node3D=load("res://models/bayonet.glb").instantiate()
+		var b:Node3D=World.scn("bayonet").instantiate()
 		b.position={"g98":Vector3(0,-.088,-.80),"lebel":Vector3(0,-.074,-.84)}[n]
 		for mi:MeshInstance3D in b.find_children("*","MeshInstance3D",true,false):
 			if not wmats.has("baionetta"):
@@ -369,7 +463,7 @@ func _spawn_def(mg,init:bool,ln:=-1)->Sol:
 	if mg!=null:
 		x=mg.x
 	var sx:=x
-	var sz:=w.tc(x,ln)+.66*sg
+	var sz:=w.tc(x,ln)+.80*sg
 	if not init:
 		var d:Array=w.dug.filter(func(d):return d.size()<4 and int(d[2]) in [tgt,sup()] and Vector2(d[0]-pl.x,d[1]-pl.z).length()>(9 if dt_==1 else 5))
 		if d.is_empty():
@@ -472,6 +566,7 @@ func _old_body()->void:
 	var x:=rnd(-70,70)
 	var z:=lerpf(w.line(x,-1)+6,w.line(x,1)-8,randf())
 	var tm:=(1 if randf()<.85 else 0) if sc.id=="somme_de" else (0 if randf()<.7 else 1)
+	if rov: tm=1-tm
 	var s:=_mk(tm,x,z,randf()*6.28)
 	var hid:=0
 	if randf()<.45:
@@ -536,11 +631,11 @@ func ray(o:Vector3,d:Vector3,mx:float,sh,skip=null): # null oppure {t, g | s+bon
 		if k>.2 and k<bt+.2 and (e-d*k).length()<.17:
 			bt=k-.1
 			best={"t":bt,"fuel":q[1]}
-	for r in rag:
-		if (not r.old or sh==pl) and not is_same(r,skip):
+	for r in mossi+_lungo(o,d,bt):
+		if (not r.old or sh==pl) and not is_same(r,skip) and is_instance_valid(r.b):
 			var c:Vector3
 			# posizione calcolata una volta per fotogramma: lo shrapnel lancia decine di raggi insieme
-			if r.get("cf",-1)==fr:
+			if r.has("zz") or r.get("cf",-1)==fr:
 				c=r.cp
 			else:
 				c=r.b.bone(0).origin
@@ -607,29 +702,36 @@ func blow_tank(q,own=null)->void:
 	if q is Player:
 		p=Vector3(q.x,q.y+1.2,q.z)
 		q.fuel=0
+		q.rotta=true
 	elif q is Sol:
 		if not q.fl or q.hp<=0:
 			return
 		p=q.b.bone(SBody.CHEST).origin
 		q.fl=false
+		q.set_meta("rotto",true)
 		_strip_tank(q.b)
 		q.b.st.w=.7
-		var r=kill(q,Vector3(rnd(-2,2),4.5,rnd(-2,2)),0,SBody.GUTS|(_limb_mask(1) if randf()<.6 else 0),1,Vector3(0,60,0))
+		var r=kill(q,Vector3(rnd(-1,1),1.8,rnd(-1,1)),0,_limb_mask(1) if randf()<.7 else 0,1,Vector3(0,20,0))
 		if r:
 			r.fl=false
 			r.burn=rnd(14,24)
+			_dilania(r,p)
 	else:
 		if not q.get("fl",false):
 			return
 		q.fl=false
+		var ar=q.b.get_meta("arma") if q.b.has_meta("arma") else null
+		if is_instance_valid(ar) and ar.has_meta("gun"):
+			ar.remove_meta("gun")
+			_rottame(ar)
 		p=q.b.bone(SBody.CHEST).origin
 		_strip_tank(q.b)
 		_wake(q)
 		q.agony=0
 		q.burn=rnd(14,24)
 		q.b.st.w=.8
-		q.b.maim((SBody.GUTS|(_limb_mask(1) if randf()<.6 else 0))&~int(q.b.hide))
-		q.b.shove(SBody.CHEST,Vector3(rnd(-30,30),150,rnd(-30,30)))
+		q.b.maim((_limb_mask(1) if randf()<.7 else 0)&~int(q.b.hide))
+		_dilania(q,p)
 	fx.gore(p,16,5)
 	fire_.burst(p,own)
 	for i in 26:
@@ -637,9 +739,24 @@ func blow_tank(q,own=null)->void:
 	for i in 9:
 		fx.add("smoke",p+Vector3(0,rnd(.5,2),0),Vector3(rnd(-.6,.9),rnd(2,5),rnd(-.6,.6)),.8,rnd(3,5.5),rnd(5,10),Color(.035,.032,.03),.8)
 	snd.play("bma",p,1.0,1.15,22)
-	boom.call_deferred(p.x,p.z,.46,own,60.0)
+	boom.call_deferred(p.x,p.z,.46,own,60.0,p.y)
 	if q is Player:
 		pl.hurt(500,p,true)
+# il serbatoio scoppia sulla schiena: ventre e busto a brandelli, i resti volano
+func _dilania(r:Dictionary,p:Vector3)->void:
+	var c:=p-Vector3(0,.9,0)+FX.rv(.25)*Vector3(1,0,1)
+	var v:=Vector3(rnd(-2.5,2.5),rnd(3.0,4.5),rnd(-2.5,2.5))
+	fx.gore(p,40,7)
+	fx.blood(p,Vector3.UP,5)
+	guts(p,v*.5+Vector3(0,1.5,0))
+	_chunk(p,9,Vector3(0,4,0))
+	for i in 5: w.stain(p.x+rnd(-1.8,1.8),p.z+rnd(-1.8,1.8),rnd(.6,1.4),.2,.85)
+	if _spezza(r,p,v):
+		# il fuoco e i brandelli restano sul busto, il bacino cade altrove
+		rag[-1].burn=r.burn*.6
+		lancia(rag[-1],c,.5,false,.8)
+	else: r.b.maim(SBody.GUTS&~int(r.b.hide))
+	lancia(r,c,.5,false,1.1)
 func _strip_tank(b:SBody)->void:
 	for a in b.sk.get_children():
 		if a is BoneAttachment3D and a.has_meta("tank"):
@@ -682,6 +799,10 @@ func fire(o:Vector3,d:Vector3,sh,rico:=0,pw:=1.0)->void:
 		var p:Vector3=o+d*b.t-Vector3(0,b.t*b.t*7.6e-6,0)
 		if b.has("g"):
 			var n:Vector3=w.hitn if w.hitn!=null else w.normal(p.x,p.z)
+			# il colpo incontra prima il pelo dell'acqua, poi il fondo
+			if w.hitn==null and d.y<-.02 and not w.pools.is_empty():
+				var wl:=w.acqua(p.x,p.z)
+				if wl>p.y: p-=d*minf((wl-p.y)/-d.y,1.2)
 			fx.impact(p,(n-d*.35).normalized())
 			if randf()<.45 and fx.near(p,45):
 				snd.play("dirt" if randf()<.5 else "thud",p,.35,1.25,4)
@@ -692,6 +813,10 @@ func fire(o:Vector3,d:Vector3,sh,rico:=0,pw:=1.0)->void:
 				for q in sol:
 					if q.team==1 and absf(q.x-p.x)<3 and absf(q.z-p.z)<4:
 						q.supp=minf(4,q.supp+(2.2 if sh==pl else 1.3))
+			elif sh is Sol and randf()<.5:
+				# anche i tuoi sentono i colpi vicini: chi e' allo scoperto cerca la buca piu' vicina
+				for q in sol:
+					if q.team==0 and q.st=="adv" and absf(q.x-p.x)<2 and absf(q.z-p.z)<2.5: q.supp=minf(1.6,q.supp+.5)
 			return
 		if b.has("tk"):
 			# il piombo non buca la corazza: scintille e rimbalzi
@@ -724,6 +849,8 @@ func fire(o:Vector3,d:Vector3,sh,rico:=0,pw:=1.0)->void:
 func _bone_of(rg:int)->int:
 	return SBody.RBONE[rg]
 func hit(s,bn:int,p:Vector3,d:Vector3,sh,dead:bool,pw:=1.0)->void:
+	# chi e' in ginocchio con le mani alzate non lo colpisce per caso un soldato: solo chi ha deciso di farlo
+	if not dead and s is Sol and s.st in ["resa","pris"] and sh is Sol and not s.has_meta("cond"): return
 	fx.blood(p,d,2.2 if bn==2 else 1.3)
 	snd.play("flesh",p,.75,1,6)
 	s.b.wound(_bone_of(bn),p,.10 if bn==2 else rnd(.09,.17))
@@ -731,7 +858,14 @@ func hit(s,bn:int,p:Vector3,d:Vector3,sh,dead:bool,pw:=1.0)->void:
 	_wall_blood(p,d)
 	if dead:
 		_wake(s)
-		s.b.shove({2:SBody.HEAD,1:SBody.CHEST,0:SBody.HIPS}.get(bn,_bone_of(bn)),d*rnd(18,34)+Vector3(0,6,0))
+		# solo la quantita' di moto vera del proiettile: prima una raffica sollevava i morti da terra
+		s.b.shove({2:SBody.HEAD,1:SBody.CHEST,0:SBody.HIPS}.get(bn,_bone_of(bn)),d*rnd(6,10)*pw)
+		if bn==2:
+			var h2:=fer.capo(s.b,p,d,1)
+			if h2&1<<13: _helmet_off(s,d*1.4+Vector3(rnd(-1,1),rnd(1,2.4),rnd(-1,1)))
+			if h2:
+				s.b.maim(h2)
+				if h2&1<<2: _spurt(s,SBody.NECK,rnd(3,7))
 		if bn>=3 and pw*rnd(.4,1.4)>1.3 and not (s.b.hide>>bn&1):
 			var h:=fer.tear(s,bn,p,d,true)&((1<<20)-1)&~int(s.b.hide)
 			s.b.maim(h)
@@ -741,6 +875,7 @@ func hit(s,bn:int,p:Vector3,d:Vector3,sh,dead:bool,pw:=1.0)->void:
 			s.crawl=null
 			snd.play("gurg",p,.7)
 		return
+	if s.st in ["resa","pris"] and (sh is Player or sh is Sol): s.set_meta("fuc",true)
 	if s.fl and bn<=1 and randf()<(.55 if sin(s.yaw)*d.x+cos(s.yaw)*d.z>.2 else .12):
 		var q:Vector3=s.b.bone(SBody.CHEST).origin
 		blow_tank(s,sh)
@@ -770,20 +905,27 @@ func knock(s:Sol,v:Vector3,tm:float)->void:
 	w.need(s.x,s.z)
 	s.b.ragdoll(v)
 # chi cade muore in pochi secondi; solo chi ha un medico vicino resta in bilico abbastanza da essere raggiunto
-func _short(s:Sol,a:float)->float:
+func _short(s:Sol,a:float,bn:=1)->float:
 	if a<=0 or s.has_meta("pl"): return a
 	if s.burn>0: return minf(a,4.0)
 	if a>14 and randf()<.5:
 		if s.team==0 and pl.alive and pl.cls=="medico" and Vector2(pl.x-s.x,pl.z-s.z).length()<30: return 22.0
 		for q in sol:
 			if q.med and q.team==s.team and q!=s and Vector2(q.x-s.x,q.z-s.z).length()<13: return 15.0
+	# colpito a un arto resta cosciente piu' a lungo: si stringe la ferita, chiama, si trascina
+	if bn>=3 and randf()<.6: return minf(a,rnd(10,26))
+	if bn<2 and randf()<.25: return minf(a,rnd(6,13))
 	return minf(a,rnd(1.5,6.0))
 func kill(s:Sol,v:Vector3,agony:=0.0,hid:=0,bn:=1,imp:=Vector3.ZERO):
-	if s.hp<=-900:
+	if s.morto:
 		return null
+	s.morto=true
 	s.hp=-999
 	var a0:=agony
-	agony=_short(s,agony)
+	agony=_short(s,agony,bn)
+	if s.st in ["resa","pris"] and s.has_meta("fuc"):
+		um.fucilati[1-s.team]+=1
+		if s.team==1 and pl.alive and Vector2(pl.x-s.x,pl.z-s.z).length()<14: ui.sub("Aveva le mani alzate")
 	sol.erase(s)
 	var burst:=(hid>>20&1)==1
 	hid&=(1<<20)-1
@@ -798,13 +940,13 @@ func kill(s:Sol,v:Vector3,agony:=0.0,hid:=0,bn:=1,imp:=Vector3.ZERO):
 	else:
 		lost+=1
 	if not s.nogun:
-		drop_gun(s,v)
+		drop_gun(s,v*.6)
 	w.need(s.x,s.z)
 	for l in SBody.CHILD:
 		if hid>>l&1 and l!=2 and not _parent_hidden(hid,l) and not burst:
 			_gib(s.b,l,v)
 	if hid>>13&1 or hid>>2&1:
-		_helmet_off(s,v+Vector3(rnd(-1,1),rnd(2,5),rnd(-1,1)))
+		_helmet_off(s,v*.6+Vector3(rnd(-1,1),rnd(1.2,2.8),rnd(-1,1)))
 	if hid:
 		s.b.maim(hid)
 	if hid&SBody.GUTS:
@@ -820,7 +962,10 @@ func kill(s:Sol,v:Vector3,agony:=0.0,hid:=0,bn:=1,imp:=Vector3.ZERO):
 		s.b.shove(SBody.CHEST,imp+v*20)
 	var r:={"b":s.b,"team":s.team,"t":0.0,"old":false,"agony":agony,"pool":0,"kit":s.b.kit,"still":0.0,"burn":0.0,"sc":rnd(1,3),"crawl":null,"fl":s.fl,"bn":bn,"sm":0.0,"nade":s.nade,"dir":(Vector3(v.x,0,v.z)+Vector3(rnd(-.3,.3),0,rnd(-.3,.3))).normalized()}
 	r.fly=fly
+	if s.burn>0: r.ust=true # ustionato: non si trasporta
+	if s.med: r.medico=true
 	rag.append(r)
+	mossi.append(r)
 	if canned:
 		s.b.lay(w,rnd(.6,.9))
 	if s.team==1 and agony>0 and s.nade>0 and s.burn<=0 and randf()<.05 and Vector2(pl.x-s.x,pl.z-s.z).length()<9:
@@ -851,10 +996,10 @@ func _parent_hidden(hid:int,l:int)->bool:
 # il corpo a terra e' un ostacolo: restituisce lo spostamento per uscirne
 func body_push(x:float,z:float,y:float,r:float)->Vector2:
 	var o:=Vector2.ZERO
-	for q in rag:
+	for q in mossi+celle.get(Vector2i(floori(x/6.0),floori(z/6.0)),[]):
 		if not is_instance_valid(q.b):
 			continue
-		var c:Vector3=q.b.global_position
+		var c:Vector3=q.cp if q.has("zz") else q.b.global_position
 		if absf(c.x-x)>3.0 or absf(c.z-z)>3.0 or absf(c.y-y)>2.6:
 			continue
 		# i corpi fermi non cambiano posa: i segmenti si calcolano una volta sola
@@ -880,8 +1025,13 @@ func body_push(x:float,z:float,y:float,r:float)->Vector2:
 func _cull_body()->void:
 	var bi:=-1
 	var bd:=-1.0
+	# chi e' appena caduto e chi e' sotto gli occhi del giocatore non si tocca: prima il piu' lontano spariva mentre moriva
+	var cp:=cam.global_position
 	for i in rag.size()-6:
-		var d:float=rag[i].b.global_position.distance_to(cam.global_position)+(20 if rag[i].old else 0)
+		var r0:Dictionary=rag[i]
+		var q0:Vector3=r0.cp if r0.has("zz") else r0.b.global_position
+		var d:float=q0.distance_to(cp)+(20 if r0.old else 0)
+		if not r0.has("zz") or d<12.0 or cam.is_position_in_frustum(q0+Vector3(0,.3,0)) or cam.is_position_in_frustum(q0+Vector3(0,.3,0)+(cp-q0).normalized()*4.0): continue
 		# mai il giocatore ne chi un medico sta curando: resterebbe un soldato senza corpo
 		if d>bd and not rag[i].has("pl") and not (rag[i].has("by") and rag[i].by!=null and rag[i].by.hp>0):
 			bd=d
@@ -889,6 +1039,9 @@ func _cull_body()->void:
 	if bi>=0:
 		var r=rag[bi]
 		spurts=spurts.filter(func(q):return not is_same(q.r,r))
+		_desta(r)
+		mossi.erase(r)
+		tolti+=1
 		r.b.queue_free()
 		rag.remove_at(bi)
 func _cry(tm:int)->String:
@@ -963,13 +1116,22 @@ func _deb(rb:RigidBody3D,v:Vector3,av:float,fr:=.8)->void:
 	w.need(rb.global_position.x,rb.global_position.z)
 	deb.append(rb)
 	if deb.size()>int(Q.deb):
-		var bi:=0
-		for i in deb.size()-20:
-			if deb[i].sleeping:
+		# i fucili nelle rastrelliere non contano: riempivano da soli il limite, e le armi appena cadute sparivano
+		var n:=0
+		var bi:=-1
+		var bs:=-1e9
+		var cp:=cam.global_position
+		for i in deb.size()-1:
+			var r:=deb[i]
+			if r.freeze or r.has_meta("rel"): continue
+			n+=1
+			var sc2:=minf(40.0,r.global_position.distance_to(cp))+(14.0 if r.sleeping else 0.0)-(26.0 if r.has_meta("gun") else 0.0)+(8.0 if r.has_meta("bl") else 0.0)-i*.04
+			if sc2>bs:
+				bs=sc2
 				bi=i
-				break
-		deb[bi].queue_free()
-		deb.remove_at(bi)
+		if n>=int(Q.deb) and bi>=0:
+			deb[bi].queue_free()
+			deb.remove_at(bi)
 # pezzi anatomici: costole, ossa, muscoli, cervello, intestini
 func guts(p:Vector3,v:Vector3)->void:
 	if not fx.near(p,45) or gutn>3:
@@ -979,7 +1141,7 @@ func guts(p:Vector3,v:Vector3)->void:
 	var mi:=MeshInstance3D.new()
 	var e:Array=World.model_mesh("guts")[0]
 	var m:=StandardMaterial3D.new()
-	m.albedo_texture=load("res://tex/flesh.png")
+	m.albedo_texture=World.tx("flesh.png")
 	m.uv1_triplanar=true
 	m.uv1_scale=Vector3.ONE*7
 	m.albedo_color=Color(1,.72,.66)
@@ -1010,13 +1172,10 @@ func _chunk(p:Vector3,n:int,v:Vector3)->void:
 		var mi:=MeshInstance3D.new()
 		var e:Array
 		var r:=randf()
-		if r<.18:
-			e=World.model_mesh("brain")[0]
-			mi.scale=Vector3.ONE*rnd(.5,.8)
-		elif false:
+		if false:
 			e=World.model_mesh("guts")[0]
 			var m:=StandardMaterial3D.new()
-			m.albedo_texture=load("res://tex/flesh.png")
+			m.albedo_texture=World.tx("flesh.png")
 			m.uv1_triplanar=true
 			m.uv1_scale=Vector3.ONE*7
 			m.albedo_color=Color(1,.72,.66)
@@ -1024,8 +1183,8 @@ func _chunk(p:Vector3,n:int,v:Vector3)->void:
 			mi.material_override=m
 			mi.scale=Vector3.ONE*rnd(.8,1.35)
 		else:
-			e=gibmesh[2+randi()%(gibmesh.size()-2)]
-			mi.scale=Vector3.ONE*rnd(.7,1.0)
+			e=gibmesh[randi()%gibmesh.size()]
+			mi.scale=Vector3.ONE*rnd(.45,.85)
 		mi.mesh=e[0]
 		var bb:AABB=e[0].get_aabb()
 		mi.basis=e[1].basis*mi.basis
@@ -1042,6 +1201,176 @@ func _chunk(p:Vector3,n:int,v:Vector3)->void:
 		rb.global_position=p+FX.rv(.15)
 		rb.set_meta("bl",2.0)
 		_deb(rb,v+Vector3(rnd(-3,3),rnd(1.5,6),rnd(-3,3)),16,1.2)
+# pezzi di cervello: meta' o quarti, tagliati dal modello. In tutto non piu' di mezzo per testa
+const Taglio:=preload("res://src/taglio.gd")
+static var polpa:StandardMaterial3D
+static func _spicchio(n:String,k:int)->Array:
+	if polpa==null:
+		polpa=StandardMaterial3D.new()
+		polpa.albedo_color=Color(.44,.21,.18)
+		polpa.albedo_texture=World.tx("flesh.png")
+		polpa.uv1_scale=Vector3.ONE*2.0
+		polpa.roughness=.22
+	var e:Array=World.model_mesh("brain")[0] if n!="cranio" else World.model_mesh("goreskel").filter(func(m):return (m[0].resource_name as String).to_lower().contains("skull"))[0]
+	var L:=Vector3.RIGHT if e[0].get_aabb().size.x<=e[0].get_aabb().size.z else Vector3.BACK
+	var F:=Vector3.BACK if L==Vector3.RIGHT else Vector3.RIGHT
+	var s:=1.0 if k%2 else -1.0
+	var t:=1.0 if k%4<2 else -1.0
+	var P:Array
+	match n:
+		"mezzo": P=[[L*s+F*.12,.04]]
+		"quarto": P=[[L*s+F*.10,.05],[F*t+Vector3.UP*.25,.06]]
+		_: P=[[L*s+Vector3.UP*.3,.16],[F*t+Vector3.UP*.4*s,.18],[Vector3.UP*(1.0 if k<4 else .2)+L*s*.3,.12]]
+	return [Taglio.pezzo("%s%d"%[n,k],e[0],P,polpa if n!="cranio" else null),e[1]]
+func _pezzetto(e:Array,p:Vector3,v:Vector3,k:float,bl:float,mass:float)->void:
+	var me:Mesh=e[0]
+	if me.get_surface_count()==0: return
+	var rb:=RigidBody3D.new()
+	var mi:=MeshInstance3D.new()
+	mi.mesh=me
+	var bb:=me.get_aabb()
+	mi.basis=(e[1] as Transform3D).basis.scaled(Vector3.ONE*k)
+	mi.position=-(mi.basis*bb.get_center())
+	mi.visibility_range_end=40
+	rb.add_child(mi)
+	var cs:=CollisionShape3D.new()
+	var s:=BoxShape3D.new()
+	s.size=(Transform3D(mi.basis,Vector3.ZERO)*bb).size.max(Vector3.ONE*.03)*.9
+	cs.shape=s
+	rb.add_child(cs)
+	rb.mass=mass
+	add_child(rb)
+	rb.global_position=p
+	rb.set_meta("bl",bl)
+	_deb(rb,v,9,1.4)
+func _cervello(b:SBody,p:Vector3,v:Vector3,q:float)->void:
+	if not fx.near(p,45): return
+	q=minf(q,b.cer)
+	while q>=.24:
+		var mz:=q>=.49 and randf()<.6
+		var k:=randi()%(2 if mz else 4)
+		_pezzetto(_spicchio("mezzo" if mz else "quarto",k),p+FX.rv(.03),v+Vector3(rnd(-.8,.8),rnd(.6,2.4),rnd(-.8,.8)),rnd(.92,1.0),2.0,.4)
+		q-=.5 if mz else .25
+		b.cer-=.5 if mz else .25
+# schegge di teschio
+func _cranio(p:Vector3,v:Vector3,n:int)->void:
+	if not fx.near(p,40): return
+	for i in n: _pezzetto(_spicchio("cranio",randi()%8),p+FX.rv(.05),v*rnd(.5,1.3)+Vector3(rnd(-1.6,1.6),rnd(.6,3.0),rnd(-1.6,1.6)),rnd(.75,1.0),1.4,.3)
+# corpo spezzato in vita da uno scoppio in pieno: il busto da una parte, bacino e gambe dall'altra, tutti e due cadono davvero
+const SOTTO:=1|1<<7|1<<8|1<<9|1<<10|1<<11|1<<12
+const SOPRA:=1<<1|1<<2|1<<3|1<<4|1<<5|1<<6|1<<13|1<<14|1<<15|SBody.SKULL
+func _spezza(r:Dictionary,c:Vector3,v:Vector3)->bool:
+	var b:SBody=r.b
+	if b.meta_!=0 or b.sim==null or b.hide&(1|1<<1): return false
+	var g2:=SBody.new()
+	add_child(g2)
+	g2.setup(b.kit,b.st.x)
+	g2.st=b.st
+	g2.cer=0.0
+	b.freeze()
+	for i in b.sk.get_bone_count():
+		g2.sk.set_bone_pose_position(i,b.sk.get_bone_pose_position(i))
+		g2.sk.set_bone_pose_rotation(i,b.sk.get_bone_pose_rotation(i))
+	g2.global_transform=b.global_transform
+	var gia:=b.hide
+	b.held=false
+	b.meta_=1
+	g2.meta_=-1
+	b.maim(SOTTO|SBody.GUTS)
+	g2.maim(SOPRA|SBody.GUTS|gia&SOTTO)
+	if g2.helmet: g2.helmet.visible=false
+	if g2.gun: g2.gun=null
+	b.st.z=maxf(b.st.z,.5)
+	g2.st.z=.5
+	b.push()
+	g2.push()
+	_moncone(b,true)
+	_moncone(g2,false)
+	var lat:=Vector3(v.z,0,-v.x).normalized() if Vector2(v.x,v.z).length()>.2 else FX.rv(1)*Vector3(1,0,1)
+	b.ragdoll(v*.8+lat*rnd(.5,1.6)+Vector3(0,rnd(.6,2.0),0))
+	g2.ragdoll(v*.45-lat*rnd(.4,1.3)+Vector3(0,rnd(.1,.9),0))
+	r.mezzo=true
+	r.dir=lat
+	r.t=minf(r.t,.02) # anche un morto di prima torna a cadere
+	r.erase("segc")
+	r.agony=0
+	var q:={"b":g2,"team":r.team,"t":0.0,"old":false,"agony":0.0,"pool":0,"kit":b.kit,"still":0.0,"burn":r.burn,"sc":9.0,"crawl":null,"fl":false,"bn":0,"sm":0.0,"nade":0,"dir":-lat,"mezzo":true,"fly":true}
+	rag.append(q)
+	mossi.append(q)
+	var p:=b.bone(SBody.SPINE).origin
+	fx.gore(p,34,6)
+	fx.blood(p,Vector3.UP,4)
+	guts(p,v*.3+Vector3(0,1,0))
+	snd.play("gore",p,1.2,.85,10)
+	for i in 4: w.stain(p.x+rnd(-1.4,1.4),p.z+rnd(-1.4,1.4),rnd(.6,1.4),0,.9)
+	_spurt(r,SBody.CHEST,rnd(3,7))
+	_spurt(q,SBody.HIPS,rnd(3,7))
+	return true
+# carne viva, vertebre e intestini dove il corpo si e' aperto
+static var strappo:ArrayMesh
+func _moncone(b:SBody,busto:bool)->void:
+	if strappo==null:
+		var st:=SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var R2:=[0.0,.35,.7,1.0,1.04]
+		var Y:=[.030,.018,.026,.0,-.05]
+		var N2:=FastNoiseLite.new()
+		N2.seed=5
+		N2.frequency=1.6
+		var at:=func(j:int,i:int)->Vector3:
+			var a2:=(i%22)*TAU/22
+			var k:=1.0+.10*N2.get_noise_2d(cos(a2)*3.0,sin(a2)*3.0+j)
+			return Vector3(cos(a2)*.150*R2[j]*k,Y[j]+(.035*N2.get_noise_3d(cos(a2)*4.0*R2[j],sin(a2)*4.0*R2[j],7.0) if j<4 else .0),sin(a2)*.108*R2[j]*k)
+		for j in 4: for i in 22:
+			for q in [[j,i],[j+1,i],[j+1,i+1],[j,i],[j+1,i+1],[j,i+1]]:
+				var u:Vector3=at.call(q[0],q[1])
+				st.set_uv(Vector2(u.x,u.z)*6.0)
+				st.add_vertex(u)
+		st.index()
+		st.generate_normals()
+		st.generate_tangents()
+		strappo=st.commit()
+	var m:=StandardMaterial3D.new()
+	m.albedo_texture=World.tx("flesh.png")
+	m.albedo_color=Color(.80,.46,.42)
+	m.roughness=.18
+	m.cull_mode=BaseMaterial3D.CULL_DISABLED
+	var a:=BoneAttachment3D.new()
+	a.bone_name="spine" if busto else "hips"
+	b.sk.add_child(a)
+	var i2:=MeshInstance3D.new()
+	i2.mesh=strappo
+	i2.material_override=m
+	i2.visibility_range_end=45
+	a.add_child(i2)
+	i2.position=Vector3(0,.035 if busto else .085,.0)
+	if busto: i2.rotation.x=PI
+	# due vertebre che spuntano
+	var os:=StandardMaterial3D.new()
+	os.albedo_color=Color(.62,.50,.38)
+	os.roughness=.45
+	for k in 2:
+		var v:=MeshInstance3D.new()
+		var cy:=CylinderMesh.new()
+		cy.top_radius=.017
+		cy.bottom_radius=.021
+		cy.height=.022
+		cy.radial_segments=9
+		v.mesh=cy
+		v.material_override=os
+		v.visibility_range_end=30
+		v.position=Vector3(.004*k,.040+k*.026,-.055)
+		v.rotation=Vector3(.12*k,0,.10)
+		i2.add_child(v)
+	var gm:Array=World.model_mesh("guts")[0]
+	var gu2:=MeshInstance3D.new()
+	gu2.mesh=gm[0]
+	var gb:AABB=gm[0].get_aabb()
+	gu2.basis=(gm[1] as Transform3D).basis.scaled(Vector3(1.15,.75,.95))
+	gu2.position=Vector3(.01,.030,.030)-gu2.basis*gb.get_center()
+	gu2.material_override=m
+	gu2.visibility_range_end=40
+	i2.add_child(gu2)
 func _helmet_off(s,v:Vector3)->void:
 	var h:Node3D=s.b.helmet
 	if h==null or not h.visible:
@@ -1064,6 +1393,15 @@ func _helmet_off(s,v:Vector3)->void:
 	_deb(rb,v,9,.6)
 	if randf()<.6:
 		snd.play("metal",tf.origin,.5,1.4,5)
+# arma distrutta dal fuoco: annerita, e nessuno la puo' piu' raccogliere
+static var bruc:StandardMaterial3D
+func _rottame(n:Node)->void:
+	if bruc==null:
+		bruc=StandardMaterial3D.new()
+		bruc.albedo_color=Color(.028,.024,.021)
+		bruc.roughness=.92
+		bruc.metallic=.25
+	for q in n.find_children("*","GeometryInstance3D",true,false): q.material_override=bruc
 func drop_gun(s,v:Vector3)->void:
 	s.nogun=true
 	var g:Node3D=s.b.gun
@@ -1081,14 +1419,16 @@ func drop_gun(s,v:Vector3)->void:
 	cs.position=ab.get_center()
 	rb.add_child(cs)
 	rb.mass=4
-	rb.set_meta("gun",gt)
+	if s is Sol and s.has_meta("rotto"): _rottame(g)
+	else: rb.set_meta("gun",gt)
 	rb.set_meta("mag",randi()%3)
+	s.b.set_meta("arma",rb)
 	add_child(rb)
 	rb.global_transform=tf
 	g.reparent(rb,true)
 	for q in g.find_children("*","GeometryInstance3D",true,false):
 		q.visibility_range_end=55.0*Q.lod
-	_deb(rb,Vector3(v.x*.8+rnd(-1,1),rnd(.6,2.2)+v.y*.4,v.z*.8+rnd(-1,1)),5)
+	_deb(rb,Vector3(v.x*.8+rnd(-.7,.7),rnd(.1,1.0)+v.y*.4,v.z*.8+rnd(-.7,.7)),4)
 # ingombro reale dell'arma, calcolato una volta per modello
 static var gbox:={}
 static func _gun_box(g:Node3D)->AABB:
@@ -1105,8 +1445,205 @@ static func _gun_box(g:Node3D)->AABB:
 		bb=AABB(Vector3(-.03,-.06,-.6),Vector3(.06,.12,1.2))
 	gbox[k]=bb
 	return bb
+# il colpo sul tetto: prima si incrina e lascia cadere terra, poi le travi cedono e seppellisce chi sta sotto
+# qualcuno di vivo sotto questo tetto?
+func _abitato(rm:Dictionary)->bool:
+	if not rm.has("n") or rm.has("nicchia"): return false
+	return pl.alive and absi(pl.rm)==rm.n or sol.any(func(s):return absi(s.rm)==rm.n)
+func _roof_hit(i:int,p:float,c:Vector3)->void:
+	var f:Dictionary=w.rfs[i]
+	# il solaio regge finche' c'e' dentro qualcuno: da fuori si puo' far crollare solo un ricovero vuoto
+	f.hp=maxf(f.hp-p,.2) if c.y>f.und and _abitato(f.room) else f.hp-p
+	fx.cave(Vector3(c.x,f.und-.1,c.z),1.3)
+	snd.play("wood",c,1.3,.6,14)
+	snd.play("dirt",c,1.0,.7,10)
+	if pl.alive and absf(pl.x-f.x)<f.hw and absf(pl.z-f.z)<f.hd+1.0 and pl.y<f.und:
+		pl.shake=maxf(pl.shake,1.2)
+		pl.dirt=minf(1.1,pl.dirt+.5)
+	if f.hp>0: return
+	_blow(i,c,clampf(p,.5,1.6))
+# un tetto salta: travi spezzate, sacchi e terra partono dal punto dello scoppio e l'onda li spinge via
+func _blow(i:int,c:Vector3,k:float)->void:
+	var f:Dictionary=w.rfs[i]
+	if f.get("gone",false): return
+	var rm:Dictionary=f.room
+	var rw:float=float(rm.get("w",2.4))*.5+.3
+	var rd:float=float(rm.get("d",1.6))*.5+.3
+	var top:Vector3=Vector3(rm.x,f.und,rm.z)
+	var under:bool=c.y<f.und # scoppio da dentro: tutto verso l'alto
+	var T:=w.cave_in(i)
+	w.collapse(rm.x,rm.z,clampf(maxf(rw,rd),1.4,2.4))
+	if not rm.has("nicchia"): w.collapse(rm.x,(rm.z0+rm.z2)*.5,1.2)
+	w.inter=w.inter.filter(func(q):return not (absf(q.x-rm.x)<.6 and absf(q.z-rm.z)<1.2))
+	if rm.has("zt"): w.dug=w.dug.filter(func(q):return not (is_equal_approx(q[0],rm.x) and is_equal_approx(q[1],rm.zt)))
+	fling(top,1.2*k)
+	fx.cave(top,2.6)
+	fx.cave(top+Vector3(0,.8,0),1.8*k)
+	snd.play("wood",c,1.6,.45,22)
+	snd.play("wood",top,1.4,.7,20)
+	for s in sol.duplicate():
+		if absf(s.x-rm.x)<rw and absf(s.z-rm.z)<rd and s.y<f.und:
+			kill(s,Vector3(0,-1,0),0,0,1)
+	if pl.alive and absf(pl.x-rm.x)<rw and absf(pl.z-rm.z)<rd and pl.y<f.und:
+		pl.hurt(400,c,true)
+	var n:=0
+	for t in T:
+		if n>=(26 if qi>1 else 14): break
+		var s:Vector3=t.basis.get_scale()
+		var L:=s.x
+		var cut:=2 if L>1.5 and randf()<.75 else 1
+		var u:Vector3=t.basis.x.normalized()
+		for j in cut:
+			n+=1
+			var q:Vector3=t.origin+u*(L*(j+.5)/cut-L*.5)
+			var d:=q-(c-Vector3(0,.8 if under else -.2,0))
+			var sp:=k*rnd(5.0,9.5)/(1.0+d.length()*.28)
+			var v:=(d.normalized()+Vector3(rnd(-.25,.25),rnd(.35,.9),rnd(-.25,.25)))*sp
+			var z:=Vector3(L/cut,s.y,s.z)
+			var rb:=_fall(w.trunk(),w._surf("tronco"),Transform3D(t.basis.orthonormalized(),q+Vector3(0,.12,0)),z,Vector3.ZERO,420.0*z.x*z.y*z.z,v,rnd(3,8))
+			rb.get_child(0).scale=z
+	for j in int(26*k):
+		var a:=randf()*TAU
+		fx.add("clod",top+Vector3(cos(a)*rw*.7,.4,sin(a)*rd*.7),Vector3(cos(a)*rnd(2,8),rnd(4,12),sin(a)*rnd(2,8))*k,rnd(.05,.20),.03,rnd(1.4,3.0),fx.dirt*rnd(.6,1.2))
+	if d_cam(c)<60: ui.sub("Un deposito è crollato" if rm.has("nicchia") else "Un ricovero è crollato")
+func _fall(me:Mesh,mt:Material,tf:Transform3D,size:Vector3,ce:Vector3,mass:float,v:Vector3,av:float)->RigidBody3D:
+	var rb:=RigidBody3D.new()
+	var mi:=MeshInstance3D.new()
+	mi.mesh=me
+	mi.material_override=mt
+	rb.add_child(mi)
+	var cs:=CollisionShape3D.new()
+	var b:=BoxShape3D.new()
+	b.size=size.clamp(Vector3.ONE*.04,Vector3.ONE*9)
+	cs.shape=b
+	cs.position=ce
+	rb.add_child(cs)
+	rb.mass=clampf(mass,1.0,260.0)
+	add_child(rb)
+	rb.global_transform=tf
+	_deb(rb,v,av)
+	return rb
+# oggetti rimasti senza appoggio: cadono con la fisica e, quando si fermano, tornano parte del mondo
+var posa:Array=[]
+var cade:Array=[] # chi cade senza fisica: quando i pezzi sono troppi, o lontani, basta il volo e l'appoggio
+func _loose(dt:float)->void:
+	var mxp:int=[26,40,60,80][qi]
+	var vis:={}
+	for e in w.loose:
+		var m:Dictionary=e[0]
+		var i:int=e[1]
+		# lo stesso pezzo puo' essere segnalato due volte nello stesso istante, o essere gia' in volo
+		var k:=Vector2i(m.nn.get_instance_id() if is_instance_valid(m.nn) else 0,i)
+		if vis.has(k) or m.p[i].y<-50: continue
+		vis[k]=true
+		var t:Transform3D=e[2]
+		var v:Vector3=e[3] if e.size()>3 else Vector3(rnd(-.25,.25),0,rnd(-.25,.25))
+		var av:float=e[4] if e.size()>4 else .7
+		if posa.size()>=mxp or not fx.near(t.origin,46):
+			_cade(m,i,t,v,av)
+			continue
+		var s:=t.basis.get_scale()
+		var bb:AABB=m.mm.mesh.get_aabb()
+		var mt:Material=null
+		if is_instance_valid(m.nn): mt=m.nn.material_override
+		var sz:=bb.size*s
+		var rb:=_fall(m.mm.mesh,mt,t.orthonormalized(),sz,bb.get_center()*s,{"bag":20.0,"log":60.0,"strut":18.0,"plank":3.0,"asse":3.0,"post":7.0}.get(m.kind,clampf(sz.x*sz.y*sz.z*320.0,.5,220.0)),v,av)
+		rb.get_child(0).scale=s
+		var q:=t
+		q.origin.y=-99
+		w.si(m,i,q)
+		m.p[i]=Vector3(t.origin.x,-99,t.origin.z)
+		posa.append({"rb":rb,"m":m,"i":i,"t":0.0,"s":s})
+	w.loose.clear()
+	for n in w.fallb:
+		if not is_instance_valid(n): continue
+		var bm:Mesh=n.mesh
+		var bs:=bm.get_aabb()
+		var tf:Transform3D=n.global_transform
+		n.visible=false
+		var rb:=_fall(bm,n.material_override,tf.orthonormalized(),bs.size,bs.get_center(),4.0,Vector3(rnd(-1,1),rnd(1,3),rnd(-1,1)),5)
+		for c in n.get_children(): c.reparent(rb,false)
+		n.queue_free()
+	w.fallb.clear()
+	var k:=posa.size()
+	while k>0:
+		k-=1
+		var e:Dictionary=posa[k]
+		if not is_instance_valid(e.rb) or e.rb.is_queued_for_deletion():
+			# tolto dalla fisica per far posto ad altri: non sparisce, finisce di cadere
+			if e.has("u"): _cade(e.m,e.i,e.u,Vector3.ZERO,1.0)
+			posa.remove_at(k)
+			continue
+		e.t+=dt
+		var rb:RigidBody3D=e.rb
+		e.u=Transform3D(rb.global_transform.basis.orthonormalized().scaled_local(e.s),rb.global_position)
+		if e.t>1.0 and (rb.sleeping or rb.linear_velocity.length()<.05 and rb.angular_velocity.length()<.08) or e.t>9:
+			if w.poggia(e.m.mm.mesh.get_aabb(),e.u): _posato(e.m,e.i,e.u)
+			else: _cade(e.m,e.i,e.u,Vector3.ZERO,.5)
+			deb.erase(rb)
+			rb.queue_free()
+			posa.remove_at(k)
+	_cadono(dt)
+func _posato(m:Dictionary,i:int,t:Transform3D)->void:
+	w.si(m,i,t)
+	m.p[i]=t.origin
+	if not m.bb.has_point(t.origin):
+		m.bb=m.bb.expand(t.origin)
+		w._segna(m)
+# volo semplice: gravita', giro su se stesso, e alla fine disteso sul suolo com'e' inclinato li'
+func _cade(m:Dictionary,i:int,t:Transform3D,v:Vector3,av:float)->void:
+	m.p[i]=Vector3(t.origin.x,-99,t.origin.z)
+	var bb:AABB=m.mm.mesh.get_aabb()
+	var s:=t.basis.get_scale()
+	cade.append({"m":m,"i":i,"p":t*bb.get_center(),"c":bb.get_center(),"b":t.basis.orthonormalized(),"s":s,"sz":bb.size*s,"v":v,"w":FX.rv(av),"t":0.0,"f":null})
+func _cadono(dt:float)->void:
+	var k:=cade.size()
+	while k>0:
+		k-=1
+		var e:Dictionary=cade[k]
+		e.t+=dt
+		if e.f==null:
+			e.v.y-=9.8*dt
+			var q:Vector3=e.p+e.v*dt
+			var hh:float=minf(e.sz.x,minf(e.sz.y,e.sz.z))*.5
+			if w.gy(q.x,q.z,e.p.y+.2)>e.p.y+.12:
+				# una parete: rimbalza e scende
+				e.v.x*=-.25
+				e.v.z*=-.25
+				q=e.p+Vector3(0,e.v.y*dt,0)
+			e.p=q
+			e.b=(Basis.from_euler(e.w*dt)*e.b).orthonormalized()
+			var g0:=w.gy(q.x,q.z,q.y+.4)
+			if q.y<=g0+hh+.02 or e.t>6.0:
+				e.p.y=maxf(q.y,g0+hh)
+				e.f=_steso(e,g0)
+				e.t=0.0
+		var B:Basis=e.b
+		var p:Vector3=e.p
+		if e.f!=null:
+			var u:=minf(1.0,e.t/.16)
+			B=Basis(Quaternion(e.b).slerp(Quaternion(e.f.basis),u))
+			p=(e.p as Vector3).lerp(e.f.origin,u)
+			if u>=1.0:
+				var bf:=B.scaled_local(e.s)
+				_posato(e.m,e.i,Transform3D(bf,p-bf*e.c))
+				cade.remove_at(k)
+				continue
+		var b2:=B.scaled_local(e.s)
+		w.si(e.m,e.i,Transform3D(b2,p-b2*e.c))
+# la faccia piu' larga va a terra: si gira il pezzo quel tanto che basta perche' il suo spessore segua la pendenza
+func _steso(e:Dictionary,g0:float)->Transform3D:
+	var a:int=(e.sz as Vector3).min_axis_index()
+	var n:=w.normal(e.p.x,e.p.z)
+	var u:Vector3=e.b[a]
+	if u.dot(n)<0: u=-u
+	var ax:=u.cross(n)
+	var B:Basis=e.b
+	if ax.length()>.001: B=Basis(ax.normalized(),u.angle_to(n))*B
+	return Transform3D(B.orthonormalized(),Vector3(e.p.x,g0,e.p.z)+n*(e.sz[a]*.5+.004))
 func fling(p:Vector3,k:float)->void:
 	for e in w.broken:
+		if not w.meshes.has(e[0]): continue
 		var tf:Transform3D=e[1]
 		var d:=tf.origin-p
 		d.y=0
@@ -1114,8 +1651,6 @@ func fling(p:Vector3,k:float)->void:
 		var f:float=(5.5 if e[0]=="bag" else 10.0)*k/(.7+l*.55)
 		var rb:=RigidBody3D.new()
 		var mi:=MeshInstance3D.new()
-		if not w.meshes.has(e[0]):
-			continue
 		mi.mesh=w.meshes[e[0]]
 		mi.material_override=w.mats_kind[e[0]]
 		mi.scale=tf.basis.get_scale()
@@ -1134,10 +1669,26 @@ func fling(p:Vector3,k:float)->void:
 const SIMR:=48.0 # oltre questa distanza la caduta e' un'animazione, non fisica
 # distende il corpo sul terreno, qualunque sia la posa
 func _lay(r,T:float)->void:
+	_desta(r)
 	r.erase("segc")
 	r.erase("fly")
+	r.erase("molle")
 	r.b.lay(w,T)
 	r.still=0
+# la direzione piu' vicina a quella del colpo in cui c'e' posto per un uomo disteso
+func _libera(c:Vector3,d:Vector3)->Vector3:
+	var g0:=w.hb(c.x,c.z,c.y)
+	var best:=d
+	var bs:=1e9
+	for a in [0.0,.55,-.55,1.1,-1.1,1.65,-1.65,2.3,-2.3,PI]:
+		var u:=d.rotated(Vector3.UP,a)
+		if u.length()<.1: u=Vector3(sin(a),0,cos(a))
+		var s:=absf(a)*.12
+		for q in [.45,.9,1.35]: s+=clampf(w.hb(c.x+u.x*q,c.z+u.z*q,c.y)-g0-.12,0.0,1.4)
+		if s<bs-.01:
+			bs=s
+			best=u
+	return best
 # il suolo gli e' mancato sotto: da vicino con la fisica, da lontano senza
 func _drop(r)->void:
 	if fx.near(r.b.bone(0).origin,SIMR):
@@ -1145,9 +1696,12 @@ func _drop(r)->void:
 	else:
 		_lay(r,.5)
 func _wake(r)->void:
+	_desta(r)
 	if not r.b.lay_.is_empty():
 		r.b.lay_step(9)
 	r.erase("segc")
+	r.erase("ge")
+	r.erase("molle")
 	if r.b.sim==null and fx.near(r.b.bone(0).origin,95):
 		r.b.held=false
 		w.need(r.b.bone(0).origin.x,r.b.bone(0).origin.z)
@@ -1158,6 +1712,7 @@ func _wake(r)->void:
 func _wreck_mg(m:Dictionary)->void:
 	if pl.mg==m:
 		pl._leave()
+	if pl.carry==m: pl._mani(null)
 	if m.gun!=null:
 		m.gun.mg=null
 	mgs.erase(m)
@@ -1169,7 +1724,7 @@ func _wreck_mg(m:Dictionary)->void:
 	rb.add_child(cs)
 	rb.mass=30
 	add_child(rb)
-	rb.global_position=Vector3(m.x,m.y+.3,m.gz)
+	rb.global_position=Vector3(m.gx,m.y+.3,m.gz)
 	m.arm.reparent(rb,true)
 	_deb(rb,Vector3(rnd(-3,3),rnd(3,6),rnd(-3,3)),7,1.0)
 	m.n.queue_free()
@@ -1231,7 +1786,7 @@ var doom:Array=[]
 func _hurt_depot(q:Dictionary,k:float)->void:
 	if q.has("doom"):
 		return
-	q.hp=q.get("hp",1.7)-k
+	q.hp=q.get("hp",1.0)-k
 	var c:=Vector3(q.x,q.y+.6,q.z)
 	fx.impact(c+FX.rv(.4),Vector3.UP,1.0)
 	if q.hp<=0:
@@ -1240,16 +1795,24 @@ func _hurt_depot(q:Dictionary,k:float)->void:
 		snd.play("cook",c,1.2,1,20)
 		if d_cam(c)<45:
 			ui.sub("Il deposito sta per saltare! Via!",true)
-	elif q.hp<1.0 and not q.has("smk"):
-		q.smk=true
+	elif q.hp<.45 and not q.has("smk"):
+		# le casse bruciano: da qui in poi e' solo questione di secondi
+		q.smk=rnd(6,12)
 		snd.play("hiss",c,.7,.8,9)
 		if d_cam(c)<30:
-			ui.sub("Le casse hanno preso fuoco")
+			ui.sub("Le casse hanno preso fuoco: il deposito salterà!",true)
 func _depots(dt:float)->void:
 	for q in w.inter:
 		if q.t!="deposito" or not q.has("smk"):
 			continue
 		var c:=Vector3(q.x,q.y+.5,q.z)
+		if not q.has("doom"):
+			q.smk-=dt
+			if q.smk<=0: _hurt_depot(q,9.0)
+		# nelle fiamme non ci sta nessuno: chi e' troppo vicino prende fuoco
+		if pl.alive and pl.burn<=0 and Vector2(pl.x-q.x,pl.z-q.z).length()<.95 and absf(pl.y-q.y)<1.2: fire_.ignite_p(2.5)
+		for s in sol:
+			if s.burn<=0 and s.hp>0 and absf(s.x-q.x)<float(q.get("hw",1.0)) and absf(s.z-q.z)<.75 and absf(s.y-q.y)<1.2 and randf()<dt*2.5: fire_.ignite(s,null)
 		if fx.near(c,110) and randf()<dt*(34.0 if q.has("doom") else 9.0):
 			fx.add("smoke",c+FX.rv(.6),Vector3(rnd(-.2,.4),rnd(1.2,2.8),rnd(-.3,.3)),.3,rnd(1.2,2.6),rnd(2.5,6),Color(.10,.09,.08),.7)
 			fx.add("flame",c+FX.rv(.7),Vector3(0,rnd(.6,1.8),0),.12,rnd(.3,.8),rnd(.25,.6),Color(1.2,.95,.65),.9)
@@ -1272,12 +1835,16 @@ func _depots(dt:float)->void:
 func _mega(q:Dictionary)->void:
 	w.inter.erase(q)
 	var c:=Vector3(q.x,q.y+.5,q.z)
+	# prima volano via tutti i tetti attorno, spinti dall'onda
+	for i in w.rfs.size():
+		var f:Dictionary=w.rfs[i]
+		if f.main and not f.get("gone",false) and Vector2(f.x-q.x,f.z-q.z).length()<6.0 and (Vector2(f.x-q.x,f.z-q.z).length()<2.0 or not _abitato(f.room)): _blow(i,c,2.4 if Vector2(f.x-q.x,f.z-q.z).length()<2.0 else 1.5)
 	var d:=d_cam(c)
 	if d<70:
 		snd.play("mega",null,clampf(1.25-d/90,.5,1.0),1)
 	else:
 		snd.play("megam",c,1.2,1,80)
-	boom(q.x,q.z,2.7)
+	boom(q.x,q.z,3.0,null,-1.0,q.y)
 	w.collapse(q.x,q.z,5.2)
 	fling(c,2.4)
 	fx.cave(c,5.5)
@@ -1315,13 +1882,53 @@ func _cover(o:Vector3,s)->float:
 		if w.los(o+Vector3(0,.15,0),Vector3(s.x,s.y+y,s.z)):
 			n+=.335
 	return minf(1,n)
-func boom(x:float,z:float,p:=1.0,own=null,N:=-1.0)->void:
+# --- onda d'urto: chi e' vicino viene sollevato e scagliato via, tutto intero e girando su se stesso
+func _onda(p:float,sh:bool)->float: return 3.0+3.4*p if sh else 3.9
+func lancia(r:Dictionary,c:Vector3,p:float,sh:bool,k:=1.0)->void:
+	var b:SBody=r.b
+	if not is_instance_valid(b) or b.sim==null: return
+	var q:=b.bone(SBody.HIPS if b.meta_<=0 else SBody.CHEST).origin
+	var R:=_onda(p,sh)
+	var d:=(q-c).length()
+	if d>=R: return
+	# solo una parete o un argine vero riparano: l'orlo della buca appena scavata no
+	if d>1.2 and not w.los(c+Vector3(0,1.1,0),q+Vector3(0,.7,0)): k*=.35
+	var f:=pow(1.0-d/R,.55)*k*rnd(.85,1.15)
+	if f<.08: return
+	var su:=f*(6.6 if not sh else 6.6+3.2*p)
+	var fu:=f*(3.2 if not sh else 3.0+2.2*p)
+	var u:=q-c
+	u.y=0
+	u=u.normalized() if u.length()>.25 else FX.rv(1)*Vector3(1,0,1)
+	var V:=u*fu+Vector3(0,su,0)
+	var ax:=Vector3(u.z,0,-u.x)*rnd(1.0,3.2)*f+FX.rv(1.2)*f
+	for o in b.pbs:
+		var pb:PhysicalBone3D=b.pbs[o]
+		if pb.collision_layer==0: continue
+		pb.linear_velocity=V+ax.cross(pb.global_position-q)+FX.rv(.5)*f
+		pb.angular_velocity=ax
+		# nel primo istante niente urti: l'orlo della buca e gli altri corpi lo tenevano giu'
+		pb.collision_mask=0
+	r.sal=[t,su]
+	r.volo=t+su/4.9+.1
+	r.fly=true
+	r.still=0
+	r.t=minf(r.t,.5)
+	r.erase("segc")
+	r.erase("dl")
+# Y = quota da cui arriva: un proietto dal cielo scoppia sul tetto del ricovero, una granata lanciata dentro scoppia dentro
+func boom(x:float,z:float,p:=1.0,own=null,N:=-1.0,Y:=1e9)->void:
 	var sh:=p>.5
-	var y:=w.h(x,z)
+	var y:=w.gy(x,z,Y)
+	var rf:=w.rfi(x,z)
+	var onroof:=rf>0 and y>w.h(x,z)+.5
+	var ci:=absi(w.sotto(x,z,y+.1)) # ricovero in cui e' scoppiata: chi sta nella camera di un altro non sente che la botta
 	var wet:float=sc.ground.wet
 	var r:=(1.55*p+.55)*(1+wet*.25)+rnd(-.15,.35)
 	var c:=Vector3(x,y,z)
-	if sh:
+	if onroof:
+		_roof_hit(rf-1,p if sh else p*.25,c)
+	elif sh:
 		w.crater(x,z,r,r*.36)
 		fling(c,p)
 		if w.wear(x,z,p):
@@ -1332,18 +1939,31 @@ func boom(x:float,z:float,p:=1.0,own=null,N:=-1.0)->void:
 			for i in 3:
 				snd.play("wood",c+FX.rv(1.0),1.2,.55,12)
 			for s in sol.duplicate():
-				if Vector2(s.x-x,s.z-z).length()<1.2+p*.7 and w.in_trench(s.x,s.z)>0:
+				if Vector2(s.x-x,s.z-z).length()<1.2+p*.7 and s.rm<=0 and w.in_trench(s.x,s.z)>0:
 					kill(s,Vector3(0,1,0),0,0,1)
-			if pl.alive and Vector2(pl.x-x,pl.z-z).length()<2.6 and w.in_trench(pl.x,pl.z)>0:
+			if pl.alive and pl.rm<=0 and Vector2(pl.x-x,pl.z-z).length()<2.6 and w.in_trench(pl.x,pl.z)>0:
 				pl.dirt=1.1
 				pl.y=maxf(pl.y,w.h(pl.x,pl.z))
 			for m in mgs.duplicate():
-				if not m.bk and Vector2(m.x-x,m.gz-z).length()<2.0+p*.6:
+				if m!=pl.carry and not m.bk and Vector2(m.gx-x,m.gz-z).length()<2.0+p*.6:
 					_wreck_mg(m)
 	else:
+		if rf>0 and w.rfs[rf-1].main and not w.rfs[rf-1].room.has("nicchia"):
+			var rm:Dictionary=w.rfs[rf-1].room
+			w.wreck_room(rm,c+Vector3(0,.3,0),1.0)
+			_wicks()
+			fx.cave(Vector3(rm.x,w.rfs[rf-1].und-.1,rm.z),1.4)
+			for d in w.dug:
+				if d.size()<4 and rm.has("zt") and is_equal_approx(d[0],rm.x) and is_equal_approx(d[1],rm.zt):
+					d.append(true)
+					if stage=="att" and int(d[2])<0: res=maxf(0,res-1)
+			# alla terza bomba cede anche il solaio
+			if int(rm.rotto)>=3: _roof_hit(rf-1,2.0,Vector3(x,w.rfs[rf-1].und-.6,z))
 		w.stain(x,z,1.1,.7,0,.3)
 		if w.in_trench(x,z)==0:
 			w.crater(x,z,.62,.2)
+	if not sh: w._unboard(x,z,1.0)
+	w.urto(c+Vector3(0,.2,0),1.7+1.9*p if sh else 2.3,p if sh else .75,ci)
 	for q in w.blocks.duplicate():
 		if x>q.bb.position.x-1.3 and x<q.bb.end.x+1.3 and z>q.bb.position.z-1.3 and z<q.bb.end.z+1.3:
 			q.hp-=p*(1.25 if p>1.4 else 1.0) if sh else .12
@@ -1369,6 +1989,9 @@ func boom(x:float,z:float,p:=1.0,own=null,N:=-1.0)->void:
 		var d:=(Vector3(s.x,s.y+.8,s.z)-c).length()
 		if d>42*maxf(p,.6) or (s.team and t<zero+1.5):
 			continue
+		if s.rm>0 and s.rm!=ci:
+			if d<14*p: s.supp=maxf(s.supp,.5)
+			continue
 		var cv:=_cover(o,s)
 		var k:=1/(d+.4)
 		var v:=Vector3((s.x-x)*k*(10*p/(1+d*.35)),7.5*p/(1+d*.42),(s.z-z)*k*(10*p/(1+d*.35)))
@@ -1388,7 +2011,17 @@ func boom(x:float,z:float,p:=1.0,own=null,N:=-1.0)->void:
 				w.stain(s.x+rnd(-2,2)*f,s.z+rnd(-2,2)*f,rnd(.5,1.4),0,.8)
 			s.b.st.w=rnd(0,.35)*p
 			s.b.blood(.35+.25*f)
-			kill(s,v,0.0 if h&(1<<2|SBody.SKULL|SBody.GUTS) else (rnd(6,26) if randf()<.3 else 0.0),h,1,v*14)
+			if h&SBody.SKULL:
+				s.b.hh=2
+				_cervello(s.b,s.b.bone(SBody.HEAD).origin,v*.4,.5 if f>.6 else .25)
+				_cranio(s.b.bone(SBody.HEAD).origin,v*.4,2)
+			# in pieno, o con la granata fra i piedi, il corpo puo' spezzarsi in due
+			var due:=f>.62 and randf()<(.55 if sh else .20)
+			if due: h&=~(SOTTO|SBody.GUTS)
+			if not sh: v*=.45
+			var r4=kill(s,v,0.0 if due or h&(1<<2|SBody.SKULL|SBody.GUTS) else (rnd(6,26) if randf()<.3 else 0.0),h,1,v*6)
+			if due and r4!=null and _spezza(r4,c,v): lancia(rag[-1],c,p,sh)
+			if r4!=null: lancia(r4,c,p,sh)
 			snd.play("gore",q,1.1,1,9)
 			if pl.alive and Vector2(pl.x-s.x,pl.z-s.z).length()<4.5:
 				pl.lens=minf(1,pl.lens+.5)
@@ -1417,18 +2050,19 @@ func boom(x:float,z:float,p:=1.0,own=null,N:=-1.0)->void:
 			if randf()<.2:
 				h|=SBody.GUTS
 			if dead or h or n>2 or randf()<.55:
-				var r3=kill(s,v,0.0 if dead and randf()<.6 else rnd(14,75),h,1,v*8)
+				var r3=kill(s,v*(1.0 if sh else .4),0.0 if dead and randf()<.6 else rnd(14,75),h,1,v*3)
 				if r3 and r3.agony>0 and randf()<.4:
 					r3.cough=1.0
+				if r3: lancia(r3,c,p,sh)
 			else:
 				s.hp-=45
 				s.limp=true
-				knock(s,v*.6+Vector3(0,1,0),rnd(1,3))
+				knock(s,v*(.6 if sh else .3)+Vector3(0,.6 if sh else .2,0),rnd(1,3))
 			snd.play("flesh",q,.8)
 		else:
 			s.supp=maxf(s.supp,clampf(26*p/(d+4),0,4)*(.4+.6*cv))
 			if d<kr*2.6 and cv>.3:
-				knock(s,v*.7+Vector3(0,1.6,0),rnd(1.2,3.6))
+				knock(s,v*(.7 if sh else .35)+Vector3(0,1.6 if sh else .5,0),rnd(1.2,3.6))
 	for k in tanks:
 		if not k.dead:
 			var dd:=k.dist(c+Vector3(0,.4,0))
@@ -1441,17 +2075,23 @@ func boom(x:float,z:float,p:=1.0,own=null,N:=-1.0)->void:
 			get_tree().create_timer(rnd(.05,.35),false).timeout.connect(blow_tank.bind(q[1],own))
 	for q in w.inter.duplicate():
 		if q.t=="deposito":
+			# due granate dentro, oppure qualche colpo d'artiglieria in pieno: da vicino si scheggia soltanto
 			var dd:=Vector2(q.x-x,q.z-z).length()
-			if dd<2.2+p*2.0:
-				_hurt_depot(q,(p if sh else .34)*clampf(1.35-dd/(2.6+p*2.0),.25,1.0))
-	for r2 in rag:
-		var q:Vector3=r2.b.bone(0).origin
+			var ins:bool=absf(q.x-x)<float(q.get("hw",1.0))+.15 and absf(q.z-z)<.95
+			if ins: _hurt_depot(q,clampf(p*.36,.20,1.2) if sh else .52)
+			elif sh and dd<1.8+p: _hurt_depot(q,p*.14)
+	for r2 in rag.duplicate():
+		if r2.t<=0.0 and not r2.old: continue # ucciso adesso da questo stesso scoppio: la spinta l'ha gia' avuta
+		var q:Vector3=r2.cp if r2.has("zz") else r2.b.bone(0).origin
 		var d:=(q-c).length()
-		if d<kr*1.8:
+		# chi sta sotto un altro tetto non sente la spinta
+		if d<maxf(kr*1.8,_onda(p,sh)) and (ci==0 or absi(w.sotto(q.x,q.z,q.y))==ci):
 			_wake(r2)
-			r2.agony=0
-			r2.crawl=null
-			var k:=7.5*p/(1+d*.8)
+			if d<kr*1.8:
+				r2.agony=0
+				r2.crawl=null
+			var k:=(7.5 if sh else 3.6)*p/(1+d*.8)
+			if d<kr*.5 and sh and r2.b.sim!=null and randf()<.35: _spezza(r2,c,(q-c).normalized()*k*.5)
 			for b in [SBody.CHEST,SBody.HIPS,SBody.THL,SBody.THR]:
 				r2.b.shove(b,((q-c)*k*.7+Vector3(rnd(-1.4,1.4),k*rnd(.7,1.5),rnd(-1.4,1.4)))*rnd(6,14))
 			if d<kr*1.05 and randf()<.8:
@@ -1462,24 +2102,32 @@ func boom(x:float,z:float,p:=1.0,own=null,N:=-1.0)->void:
 				r2.b.maim(h|(SBody.GUTS if randf()<.4 else 0))
 				fx.gore(q,12,6)
 				_chunk(q,3,Vector3.UP*2)
+			lancia(r2,c,p,sh)
 	for g in deb:
 		var d:=g.global_position.distance_to(c)
 		if d<kr*2.2:
 			g.freeze=false
 			g.sleeping=false
 			var k:=9*p/(1+d)
+			if g.has_meta("rel"):
+				# un cannone pesa piu' di una tonnellata: si scuote, non vola
+				g.linear_velocity+=Vector3((g.position.x-x)*k*.05,k*.16,(g.position.z-z)*k*.05)
+				g.angular_velocity+=FX.rv(.7)
+				continue
 			g.linear_velocity+=Vector3((g.position.x-x)*k*.5,k*rnd(.7,1.3),(g.position.z-z)*k*.5)
 			g.angular_velocity=FX.rv(14)
 	if pl.alive:
 		var e:=pl.eye()
 		var d:=e.distance_to(c)
 		pl.shake=maxf(pl.shake,clampf(18*p/(d+3),0,1.7))
-		var cv:=_cover(o,pl)
+		var sal:bool=pl.rm>0 and pl.rm!=ci
+		var cv:=0.0 if sal else _cover(o,pl)
 		if d<16*p:
 			pl.shock=maxf(pl.shock,clampf(1.2-d/(14*p),0,1)*(.45+.55*cv))
 			pl.dirt=minf(1.1,pl.dirt+clampf(1-d/(13*p),0,.8))
 			snd.play("dirt",null,.5)
-		if d<kr*(.5+.5*cv):
+		if sal: pass
+		elif d<kr*(.5+.5*cv):
 			pl.hurt(400,c,true)
 		else:
 			var lam:=N*_area(pl)*cv/(12.57*d*d)
@@ -1513,7 +2161,7 @@ func _spawn_tanks()->void:
 					bad+=30
 				bad+=absf(w.h(q.x,q.y)-w.h(x,z))
 			for m in mgs:
-				if absf(m.x-x)<6 and absf(m.gz-z)<24:
+				if absf(m.gx-x)<6 and absf(m.gz-z)<24:
 					bad+=9
 			for c in gn.cans:
 				if absf(c.x-x)<7:
@@ -1534,43 +2182,94 @@ func airburst(s:Dictionary)->void:
 	snd.play("airb",s.p,1.0,1.0,27)
 	var a:=atan2(s.V.x,s.V.z)
 	var D0:=Vector3(sin(a)*.86,-.51,cos(a)*.86)
-	for i in 36:
-		var u:=(D0+Vector3(rnd(-.3,.3),rnd(-.2,.2),rnd(-.3,.3))).normalized()
-		var q=ray(s.p,u,70,self)
-		if q==null:
-			continue
-		var p:Vector3=s.p+u*q.t
-		if q.has("pl"):
-			if randf()<.6 and not w.roofed(pl.x,pl.z):
-				pl.hurt(50,s.p,true,q.rg,.7)
-		elif q.has("s"):
-			if not w.roofed(p.x,p.z) and not (q.s.team and t<zero+1.5):
-				hit(q.s,q.bone,p,u,self,false,.75)
-		elif q.has("g") and i%2==0:
-			fx.impact(p,Vector3.UP)
+	for i in 36: palle.append([s.p,(D0+Vector3(rnd(-.3,.3),rnd(-.2,.2),rnd(-.3,.3))).normalized(),null,i%2==0])
+# pallette di shrapnel e mitraglia dei cannoni: a decine nello stesso istante fermavano il gioco. Si calcolano otto per passo,
+# in un decimo di secondo sono tutte arrivate
+var palle:Array=[]
+func _palle()->void:
+	var n:=mini(palle.size(),8 if palle.size()<90 else 16)
+	for i in n:
+		var e:Array=palle[i]
+		if e[2]!=null: fire(e[0],e[1],e[2],0,e[3])
+		else: _palletta(e[0],e[1],e[3])
+	palle=palle.slice(n)
+func _palletta(o:Vector3,u:Vector3,seg:bool)->void:
+	var q=ray(o,u,70,self)
+	if q==null: return
+	var p:Vector3=o+u*q.t
+	if q.has("pl"):
+		if randf()<.6 and not w.roofed(pl.x,pl.z): pl.hurt(50,o,true,q.rg,.7)
+	elif q.has("s"):
+		if not w.roofed(p.x,p.z) and not (q.s.team and t<zero+1.5): hit(q.s,q.bone,p,u,self,false,.75)
+	elif q.has("g") and seg: fx.impact(p,Vector3.UP)
 func dud(s:Dictionary)->void:
 	fx.impact(s.p,Vector3.UP,2.4)
 	snd.play("thud",s.p,1.5,.6,16)
 	w.stain(s.p.x,s.p.z,.7,.15,0,.6)
 	if pl.alive and Vector2(pl.x-s.p.x,pl.z-s.p.z).length()<14:
 		pl.shake=maxf(pl.shake,.5)
+# fiammella visibile in ogni lume, anche in quelli che in quel momento non fanno luce
+func _wicks()->void:
+	if w.lamps.is_empty(): return
+	var m:=MultiMesh.new()
+	m.transform_format=MultiMesh.TRANSFORM_3D
+	var s:=SphereMesh.new()
+	s.radius=.009
+	s.height=.040
+	s.radial_segments=6
+	s.rings=4
+	var mt:=StandardMaterial3D.new()
+	mt.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	mt.albedo_color=Color(1,.72,.36)*7.0
+	s.material=mt
+	m.mesh=s
+	var A:Array=w.lamps+w.wicks
+	if is_instance_valid(wkn): wkn.queue_free()
+	m.instance_count=A.size()
+	for i in A.size(): m.set_instance_transform(i,Transform3D(Basis().scaled(Vector3.ONE*(1.0 if i<w.lamps.size() else .7)),A[i]))
+	var o:=MultiMeshInstance3D.new()
+	o.multimesh=m
+	o.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(o)
+	wkn=o
+var wkn:MultiMeshInstance3D=null
 func flare(p:Vector3)->void:
 	flares.append({"p":p,"v":Vector3(rnd(-2,2),34,rnd(2,6)),"t":0.0})
 	snd.play("smg",p,.6,.5,14)
-func toss(own,p:Vector3,v:Vector3,type:String,fuse:float)->void:
+# granate difettose, con i guasti documentati nel 1915-16 (le percentuali sono una stima, vedi FONTI.md):
+# cieca = l'innesco umido o il percussore non accendono; lunga = la miccia cova e scoppia in ritardo; corta = scoppia prima del
+# tempo; debole = parte il detonatore ma non la carica
+const DIF:={"mills":{"cieca":.045,"lunga":.012,"corta":.014,"debole":.010},"stick":{"cieca":.050,"lunga":.022,"corta":.006,"debole":.018},"f1":{"cieca":.065,"lunga":.020,"corta":.009,"debole":.012}}
+func _difetto(type:String)->String:
+	var k:float=1.0+.45*float(sc.ground.wet)+.35*mt.v.p # l'umido fa cilecca
+	var u:=randf()
+	for d in DIF.get(type,DIF.f1):
+		u-=DIF.get(type,DIF.f1)[d]*(k if d!="corta" else 1.0)
+		if u<0: return d
+	return ""
+func toss(own,p:Vector3,v:Vector3,type:String,fuse:float,dif="?")->void:
+	if dif is String and dif=="?": dif=_difetto(type) if fuse>.6 else ""
+	if dif=="corta": fuse=minf(fuse,rnd(.65,1.5))
 	var m:="stick_grenade" if type=="stick" else "f1"
-	var n:Node3D=load("res://models/%s.glb"%m).instantiate()
+	var n:Node3D=World.scn(m).instantiate()
 	add_child(n)
 	n.position=p
-	nades.append({"n":n,"p":p,"v":v,"f":fuse,"own":own,"type":type,"r":FX.rv(12)})
+	nades.append({"n":n,"p":p,"v":v,"f":fuse,"own":own,"type":type,"r":FX.rv(12),"dif":dif,"t":0.0})
 func say(tx:String,p:Vector3,big:=false)->void:
 	if p.distance_to(cam.global_position)<(60 if big else 16) and lastSay<t-1.6:
 		lastSay=t
 		ui.sub(tx)
 func shoot(s:Sol,tp:Vector3,sig:float)->void:
 	var o:=Vector3(s.x+sin(s.yaw)*.75,s.y+(1.0 if s.crouch else 1.46),s.z+cos(s.yaw)*.75)
+	# niente colpi contro la parete: se la canna non ha la via libera si aspetta
+	if w.clr(o.x,o.z,o.y)<0 or not w.los(o,tp):
+		s.cd=minf(s.cd,rnd(.35,.7))
+		return
 	var d:=(tp-o).normalized()
-	sig*=(1+s.acc_+(.8 if s.med else 0.0))*(1.3 if s.mask else 1.0)*(1+minf(1.5,s.gd*.6))
+	# i primi colpi a un bersaglio appena scorto sono tirati in fretta; chi e' stanco o sotto tiro sbaglia di piu'
+	var me:=pl.alive and absf(tp.x-pl.x)<1.5 and absf(tp.z-pl.z)<1.5
+	sig*=(2.0 if me else 1.25)*(1.0+1.5*exp(-(t-s.v0)/1.7))*(1.0+.35*minf(2.0,s.supp))
+	sig*=mt.vis()*(1+s.acc_+(.8 if s.med else 0.0))*(1.3 if s.mask else 1.0)*(1+minf(1.5,s.gd*.6))
 	d=(d+Vector3(randf()+randf()+randf()-1.5,(randf()+randf()+randf()-1.5)*.75,randf()+randf()+randf()-1.5)*1.15*sig).normalized()
 	var pis:bool=s.med or s.cmd
 	fx.muzzle(o+d*.2,d,.5 if pis else 1.0)
@@ -1583,6 +2282,7 @@ func shoot(s:Sol,tp:Vector3,sig:float)->void:
 func tired()->float:
 	return 1+clampf((t-zero-25)/130,0,1.3)
 # --- aggiornamento
+var pari:=false
 func _physics_process(dt:float)->void:
 	if get_tree().paused or over>=2:
 		return
@@ -1596,7 +2296,8 @@ func _physics_process(dt:float)->void:
 		wh=2
 		if atk==0:
 			ui.sub(sc.shout[0],true)
-			ui.go()
+			if pl.cls=="comandante": ui.hint("L’assalto è partito. %s apre la carta, %s chiede il tiro sul punto che guardi."%[Keys.key("map"),Keys.key("spot")],9)
+			elif pl.bt==null: ui.go()
 	if wh==2 and t>Z+1.5:
 		wh=3
 		snd.play("warcry",Vector3(pl.x+rnd(-12,12),pl.y+2,w.tc(pl.x,own)),1.1,1,30)
@@ -1605,8 +2306,10 @@ func _physics_process(dt:float)->void:
 	art.update(dt)
 	gas.update(dt)
 	fire_.update(dt)
+	if spe!=null: spe.osserva(dt)
 	_bombs(dt)
 	_depots(dt)
+	if not palle.is_empty(): _palle()
 	gn.update(dt)
 	cm.update(dt)
 	for k in tanks:
@@ -1623,6 +2326,7 @@ func _physics_process(dt:float)->void:
 		snd.play("skirm",cam.global_position+Vector3([-1,1].pick_random()*rnd(150,330),4,rnd(-160,120)),rnd(.35,.8),rnd(.92,1.08),75)
 	_flares(dt)
 	_nades(dt)
+	_loose(dt)
 	medT-=dt
 	if medT<0:
 		medT=.8
@@ -1655,7 +2359,7 @@ func _physics_process(dt:float)->void:
 		rd=rnd(3,6)
 		var df:=sol.filter(func(s):return s.team!=atk)
 		for m in mgs:
-			if m.team==atk or m.gun!=null or m==pl.mg or not m.k in [tgt,sup()] or absf(ang(m.dir-(0.0 if sg>0 else PI)))>.5 or atk==0 and res<=0:
+			if m.team==atk or m.gun!=null or m==pl.mg or m==pl.carry or not m.k in [tgt,sup()] or absf(ang(m.dir-(0.0 if sg>0 else PI)))>.5 or atk==0 and res<=0:
 				continue
 			var bd:=26.0
 			var c=null
@@ -1670,19 +2374,40 @@ func _physics_process(dt:float)->void:
 		if atk==0 and df.size()<Q.def and res>=1:
 			res-=1
 			_spawn_def(null,false,tgt if randf()<.6 or sup()==0 else sup())
-	for s in sol.duplicate():
-		if s.hp>0:
-			_step(s,dt)
+	um.carriers(dt)
+	um.surrender_check(dt)
+	# chi e' lontano si muove a trenta passi al secondo invece di sessanta, a turno: a cinquanta metri non si vede
+	pari=not pari
+	var cp:=cam.global_position
+	var lungo:bool=pl.peri!=null and not pl.guarda
+	for s:Sol in sol.duplicate():
+		if s.hp<=0:
+			# nessuno resta in piedi senza vita: chi non e' ancora caduto cade adesso
+			if s.morto: sol.erase(s)
+			else: kill(s,Vector3(rnd(-.3,.3),0,rnd(-.3,.3)),0,0,1)
+			continue
+		var far:=not lungo and s.down<=0 and s.st!="climb" and (s.x-cp.x)*(s.x-cp.x)+(s.z-cp.z)*(s.z-cp.z)>2100.0
+		if not far:
+			_step(s,dt+s.arr)
+			s.arr=0.0
+		elif (int(s.seed*1000.0)%2==0)==pari:
+			_step(s,dt+s.arr)
+			s.arr=0.0
+		else: s.arr+=dt
+	um.late(dt)
 	_bodies(dt)
+	_passi_acqua(dt)
 	_objective(dt)
+	if pl.bt!=null and over==0:
+		var bq:Array=pl.bt.b.queue
+		obj=["Batteria, tremila metri dietro la prima linea",(obj[0]+". " if t>=zero else "L’assalto parte fra %d s. "%ceili(zero-t))+("Un ordine da eseguire" if not bq.is_empty() else "")]
+	if pl.cls=="comandante" and pl.alive and over==0: obj=cm.compito()
 	if over==1:
 		ot+=dt
-		if ot>9:
-			over=2
-			ui.end()
 func _process(dt:float)->void:
 	if get_tree().paused:
 		return
+	w.ferme=pl.guarda or pl.bt!=null and pl.bt.seg!=null
 	w.update(cam.global_position)
 	fx.update(dt)
 	_weather(dt)
@@ -1690,6 +2415,8 @@ func _process(dt:float)->void:
 		var c:=cam.global_position
 		mist.position=Vector3(snappedf(c.x,.5),w.h(c.x,c.z)+1.0,snappedf(c.z,.5))
 	Env.adapt(env,w.roofed(cam.global_position.x,cam.global_position.z) and cam.global_position.y<w.h(cam.global_position.x,cam.global_position.z)+2.2,dt)
+	oz.update(dt,cam.global_position,env["in"]>.25)
+	snd.room(env["in"])
 	lt-=dt
 	if lt<0:
 		lt=.4
@@ -1714,15 +2441,22 @@ func _flares(dt:float)->void:
 				fx.add("smoke",f.p,FX.rv(.2),.12,1.1,2.6,Color(.5,.2,.18),.35)
 	flares=flares.filter(func(f):return f.t<8)
 func _nades(dt:float)->void:
+	_rilanci(dt)
 	for n in nades.duplicate():
 		n.f-=dt
+		n.t+=dt
 		n.v.y-=9.8*dt
 		var np:Vector3=n.p+n.v*dt
 		if not w.blocks.is_empty() and w.box_ray(n.p,np)!=null:
 			n.v=n.v.bounce(w.hitn)*.35
 		else:
 			n.p=np
-		var h:=w.h(n.p.x,n.p.z)+.04
+		var h:=w.gy(n.p.x,n.p.z,n.p.y+.3)+.04
+		# sotto un tetto la granata rimbalza sulle travi
+		var ce:=w.cei(n.p.x,n.p.z,n.p.y)
+		if n.p.y>ce-.06 and n.v.y>0:
+			n.p.y=ce-.06
+			n.v.y*=-.3
 		if n.p.y<h:
 			if h-n.p.y>.3:
 				n.v.x*=-.3
@@ -1734,14 +2468,106 @@ func _nades(dt:float)->void:
 				n.v.x*=.55
 				n.v.z*=.55
 				n.r*=.5
+				if not n.has("vista"): _vista(n)
+				if ui.acqua and not n.has("aq") and w.acqua(n.p.x,n.p.z)>n.p.y-.05:
+					n.aq=true
+					fx.spruzzo(n.p,.8)
+					snd.play("acqua",n.p,.6,rnd(.8,1.0),6)
 				if absf(n.v.y)>1:
 					snd.play("thud",n.p,.4,1.5,4)
 		n.n.position=n.p
 		n.n.rotation+=n.r*dt
-		if n.f<0:
+		if n.f<0 and n.dif=="lunga":
+			# la miccia cova: sembra spenta, poi scoppia
+			n.dif=""
+			n.f=rnd(1.8,6.0)
+			snd.play("hiss",n.p,.45,1.4,4)
+		elif n.f<0 and n.dif in ["cieca","debole"]:
+			nades.erase(n)
+			if n.dif=="debole": _sfiata(n)
+			_resta(n)
+		elif n.f<0:
 			nades.erase(n)
 			n.n.queue_free()
-			boom(n.p.x,n.p.z,.48,n.own,70.0 if n.type=="stick" else 165.0)
+			boom(n.p.x,n.p.z,.48,n.own,70.0 if n.type=="stick" else 165.0,n.p.y)
+# non e' scoppiata: resta li', un ferro come gli altri, che cade e rotola
+func _resta(n:Dictionary)->void:
+	var rb:=RigidBody3D.new()
+	var cs:=CollisionShape3D.new()
+	var b:=BoxShape3D.new()
+	b.size=Vector3(.06,.06,.36) if n.type=="stick" else Vector3(.065,.10,.065)
+	cs.shape=b
+	rb.add_child(cs)
+	rb.mass=.7
+	add_child(rb)
+	rb.global_position=n.p
+	n.n.reparent(rb,true)
+	_deb(rb,n.v*.5,1)
+	if n.dif=="cieca" and pl.alive and Vector2(pl.x-n.p.x,pl.z-n.p.z).length()<6: ui.sub("Non è scoppiata")
+# parte solo il detonatore: una fiammata, un sibilo, qualche scheggia
+func _sfiata(n:Dictionary)->void:
+	snd.play("pis",n.p,.7,.55,12)
+	snd.play("hiss",n.p,.8,.9,8)
+	fx.add("flash",n.p,Vector3.ZERO,.12,.5,.06,Color(1,.8,.5))
+	for i in 9: fx.add("smoke",n.p,Vector3(rnd(-.7,.7),rnd(.5,2.2),rnd(-.7,.7)),.10,rnd(.5,1.1),rnd(1.2,2.6),Color(.60,.58,.54),.6)
+	for i in 8: fx.add("spark",n.p,FX.rv(5)+Vector3(0,3,0),.008,.003,rnd(.2,.5),Color(1,.6,.25))
+	if pl.alive and pl.eye().distance_to(n.p)<2.0 and randf()<.5: pl.hurt(rnd(14,26),n.p,true,[7,8,10,11].pick_random(),.4)
+	for s in sol.duplicate():
+		if s.pos().distance_to(n.p)<1.0 and randf()<.6:
+			s.hp-=30
+			s.supp=2
+			if s.hp<=0: kill(s,Vector3.ZERO,rnd(6,20),0,7)
+			else: knock(s,Vector3.ZERO,rnd(.8,1.6))
+# granata appena caduta: di rado un soldato che l'ha fra i piedi trova il coraggio di ributtarla
+var ril:Array=[]
+func _vista(n:Dictionary)->void:
+	n.vista=true
+	if n.f<1.35: return
+	for s in sol:
+		if s.hp<=0 or s.down>0 or s.thr>0 or s.gu>0 or s.burn>0 or s.limp or s.arm>0 or s.mg!=null or s.cn!=null or s.med or s.st in ["climb","evac","resa","pris"]: continue
+		if absf(s.y-n.p.y)>.7 or Vector2(s.x-n.p.x,s.z-n.p.z).length()>1.35: continue
+		if randf()>.07: continue
+		_ributta(s,n)
+		return
+func _ributta(s:Sol,n:Dictionary)->void:
+	nades.erase(n)
+	n.n.visible=false
+	var tx:float=s.x+sin(s.yaw)*13.0
+	var tz:float=s.z+cos(s.yaw)*13.0
+	if n.own is Player or n.own is Sol:
+		tx=n.own.x
+		tz=n.own.z
+	s.want=atan2(tx-s.x,tz-s.z)
+	s.tsp=0
+	s.rel=true # la granata non e' delle sue: non parte quella dell'animazione
+	s.thr=.18
+	ril.append({"s":s,"n":n,"t":.42,"to":Vector2(tx,tz)})
+func _rilanci(dt:float)->void:
+	for e in ril.duplicate():
+		e.t-=dt
+		var s:Sol=e.s
+		var n:Dictionary=e.n
+		n.f-=dt
+		if e.t>0 and s.hp>0 and n.f>0:
+			s.want=atan2(e.to.x-s.x,e.to.y-s.z)
+			s.tsp=0
+			continue
+		ril.erase(e)
+		n.n.visible=true
+		n.erase("vista")
+		n.own=s
+		if s.hp<=0 or n.f<=0:
+			n.p=s.pos()+Vector3(0,.6,0) if s.hp>0 else n.p
+			n.v=Vector3.ZERO
+		else:
+			var d:Vector2=e.to-Vector2(s.x,s.z)
+			var L:=clampf(d.length(),5.0,24.0)
+			d=d.normalized()
+			var v:=sqrt(9.8*L)
+			n.p=Vector3(s.x,s.y+1.85,s.z)
+			n.v=Vector3(d.x*v*.71,v*.68,d.y*v*.71)
+			if fx.near(n.p,20): ui.sub("L’ha ributtata indietro!")
+		nades.append(n)
 var medT:=0.0
 var skT:=3.0
 func _bodies(dt:float)->void:
@@ -1757,31 +2583,69 @@ func _bodies(dt:float)->void:
 			fx.spurt(tf.origin,(d+Vector3(0,.35,0)).normalized(),pu)
 	spurts=spurts.filter(func(q):return q.t>0 and is_instance_valid(q.r.b))
 	var nsim:=0
+	var nmo:=0
 	# crateri e frane: chi era appoggiato li' torna a muoversi, anche rottami e armi
 	for q in w.moved:
+		fx.smosso(q)
 		for r in rag:
-			if is_instance_valid(r.b) and r.b.sim==null and Vector2(r.b.bone(0).origin.x-q.x,r.b.bone(0).origin.z-q.y).length()<q.z+1.0:
+			if not is_instance_valid(r.b) or r.b.sim!=null: continue
+			var c1:Vector3=r.cp if r.has("zz") else r.b.bone(0).origin
+			if Vector2(c1.x-q.x,c1.z-q.y).length()<q.z+1.0:
 				r.chk=.1
 				r.erase("try")
 		for g in deb:
 			if is_instance_valid(g) and Vector2(g.global_position.x-q.x,g.global_position.z-q.y).length()<q.z+.6:
 				g.freeze=false
 				g.sleeping=false
+		for m in mgs.duplicate():
+			if m==pl.carry or Vector2(m.gx-q.x,m.gz-q.y).length()>q.z: continue
+			var ny:=w.h(m.gx,m.gz)-.06
+			var gi:float=m.y-m.H-ny
+			if gi>.75: _wreck_mg(m)
+			elif gi>.03:
+				m.y=ny+m.H
+				var tw:=create_tween()
+				tw.tween_property(m.n,"position:y",ny,.05+sqrt(gi*.2))
+		for c in gn.cans:
+			if Vector2(c.x-q.x,c.gz-q.y).length()>q.z: continue
+			var ny:=w.h(c.x,c.gz)-(.04 if c.small else .06)
+			if c.n.position.y>ny+.03 and c.hp>0:
+				c.y=ny+c.H
+				var tw:=create_tween()
+				tw.tween_property(c.n,"position:y",ny,.05+sqrt((c.n.position.y-ny)*.2))
 	w.moved.clear()
+	mossi.clear()
+	var fz:=Engine.get_physics_frames()
 	for r in rag.duplicate():
 		if not is_instance_valid(r.b):
 			continue
+		if r.has("zz"):
+			if r.b.sim==null and r.agony<=0 and r.burn<=0 and not r.has("chk") and not r.has("carried") and r.b.lay_.is_empty() and ((fz+int(r.zf))&31 or r.has("molle") or not fx.near(r.cp,70)):
+				continue
+			_desta(r)
+		else: mossi.append(r)
 		r.t+=dt
+		if r.has("carried") and r.b.sim==null and r.b.lay_.is_empty() and um.jobs.any(func(j):return is_same(j.r,r) and j.ph!="va"):
+			r.agony=maxf(0,r.agony-dt) if not r.has("stable") else r.agony
+			continue
 		r.b.lay_step(dt)
 		# il suolo sotto di lui e' cambiato: ricade
 		if r.has("chk"):
 			r.chk-=dt
 			if r.chk<0:
 				r.erase("chk")
-				if r.b.sim==null and not r.has("bed") and (not r.b.lies(w) or r.b.clearance(w).x<-.12):
+				if r.b.sim==null and not r.has("bed") and not r.has("ge") and (not r.b.lies(w) or r.b.clearance(w).x<-.12):
 					_drop(r)
 		var b:SBody=r.b
 		var c:=b.bone(0).origin
+		# qualunque cosa l'abbia ucciso mentre faceva un gesto, il gesto finisce li'
+		if r.agony<=0 and r.has("ge"):
+			r.erase("ge")
+			_drop(r)
+		if r.agony<=0 and b.sim==null and nmo<2 and not r.has("molle") and not r.has("bed") and b.lay_.is_empty() and fx.near(c,70):
+			r.molle=true
+			nmo+=1
+			if b.molle(w): r.erase("segc")
 		if not r.old:
 			if r.t>1.2 and r.pool<4 and r.t>r.pool*3+1.2:
 				r.pool+=1
@@ -1798,7 +2662,8 @@ func _bodies(dt:float)->void:
 				r.still=0
 				fer.dying(r,dt)
 				nsim+=int(b.sim!=null)
-				if b.sim==null and r.agony>0 and not r.has("stable") and nsim<13 and fx.near(c,24):
+				var ges:=um.wounded(r,dt) if r.agony>0 else false
+				if not ges and b.sim==null and r.agony>0 and not r.has("stable") and nsim<13 and fx.near(c,24):
 					_wake(r)
 				if r.sc<0 and int(r.get("moan",0))<1:
 					r.sc=rnd(4,9)
@@ -1809,15 +2674,39 @@ func _bodies(dt:float)->void:
 						say(_cry(r.team),c)
 				if b.sim and not r.has("stable"):
 					_writhe(r,dt)
+				if r.agony<=0 and r.has("ge"):
+					# le forze se ne vanno: il corpo si abbandona
+					r.erase("ge")
+					_drop(r)
 				if r.agony<=0:
 					b.face(.25,.35 if randf()<.6 else 1.0)
 					if randf()<.3: snd.play("gurg",c,.6)
+		if b.sim and r.has("sal"):
+			var et:float=t-r.sal[0]
+			var su:float=clampf(.55/maxf(r.sal[1],1.0),.08,.20)
+			for o in b.pbs:
+				var pb:PhysicalBone3D=b.pbs[o]
+				if pb.collision_layer==0: continue
+				if et<su: pb.linear_velocity.y=maxf(pb.linear_velocity.y,(r.sal[1]-9.8*et)*.8)
+				else: pb.collision_mask=1|2
+			if et>=su: r.erase("sal")
 		if b.sim:
 			b.unsink(w,dt)
-			var hc:=c.y-w.hs(c.x,c.z)
-			if r.t<3.0 and hc>.42 and r.has("dir"):
+			_guazzo(r,b,c,dt)
+			var hc:=c.y-w.hb(c.x,c.z,c.y)
+			var ritto:bool=hc>.42 and b.dritto(w)
+			if float(r.get("volo",0.0))>t: r.still=0
+			elif (r.t<3.0 and hc>.42 or ritto) and r.has("dir"):
+				if not r.has("dl") or ritto and fmod(r.t,1.2)<dt:
+					# contro una parete la testa faceva da puntello: si cade dalla parte libera
+					r.dl=true
+					r.dir=_libera(c,r.dir)
 				r.still=0
 				b.buckle(dt,r.dir)
+			if ritto and r.t>4.5:
+				_lay(r,.6)
+				continue
+			if b.meta_==1 and r.t<6.0 and b.rovescia(dt,r.dir): r.still=0
 			if b.still():
 				r.still+=dt
 			else:
@@ -1842,7 +2731,14 @@ func _bodies(dt:float)->void:
 					b.shove(SBody.HEAD,sd*9)
 				elif r.agony<=0 or r.still>.8:
 					_lay(r,.55)
+		elif r.agony<=0 and r.burn<=0 and (r.old or r.pool>=4) and not r.has("zz") and b.lay_.is_empty() and not r.has("chk") and not r.has("ge") and not r.has("bed") and not r.has("carried") and (r.has("molle") or not fx.near(c,70)):
+			r.zf=randi()&31
+			_posa(r,c)
+	aqT-=dt
+	var ac:bool=ui.acqua and aqT<0 and not w.pools.is_empty()
+	if ac: aqT=.05
 	for g in deb:
+		if ac and not g.sleeping and not g.freeze: _tuffo(g)
 		if g.has_meta("bl"):
 			var k:float=g.get_meta("bl")
 			if k>0:
@@ -1851,6 +2747,51 @@ func _bodies(dt:float)->void:
 					fx.add("drop",g.global_position,g.linear_velocity*.4+FX.rv(.6),.012,.005,.7,Color(.22,.008,.006))
 					if randf()<.05:
 						w.stain(g.global_position.x,g.global_position.z,rnd(.12,.35),0,.6)
+var aqT:=0.0
+var psT:=0.0
+# un corpo che cade nella pozza alza l'acqua, e finche' si muove la increspa
+func _guazzo(r:Dictionary,b:SBody,c:Vector3,dt:float)->void:
+	if not ui.acqua or w.pools.is_empty() or not fx.near(c,45): return
+	r.aq=float(r.get("aq",0.0))-dt
+	if r.aq>0: return
+	for o in [SBody.CHEST,SBody.HIPS,SBody.HEAD,SBody.SHL,SBody.SHR,SBody.LOL,SBody.LOR]:
+		if not b.pbs.has(o) or b.pbs[o].collision_layer==0: continue
+		var p:Vector3=b.pbs[o].global_position
+		var v:float=b.pbs[o].linear_velocity.length()
+		if v<.55: continue
+		var wl:=w.acqua(p.x,p.z)
+		if p.y>wl+.16 or p.y<wl-.6: continue
+		var gr:bool=o==SBody.CHEST or o==SBody.HIPS
+		fx.onda(p.x,p.z,clampf(v*(.55 if gr else .26),.22,2.0))
+		r.aq=.11
+		if gr and v>1.3 and t>float(r.get("aqs",-9.0))+1.0:
+			r.aqs=t
+			fx.spruzzo(Vector3(p.x,wl,p.z),clampf(v*.75,1.0,2.6))
+			snd.play("tonfo",p,clampf(v*.32,.4,1.1),rnd(.9,1.1),8)
+		return
+# rottami, armi, pezzi: un tuffo solo, quando toccano il pelo dell'acqua
+func _tuffo(g:RigidBody3D)->void:
+	var p:=g.global_position
+	if not fx.near(p,32): return
+	var v:=g.linear_velocity.length()
+	if v<1.0: return
+	var wl:=w.acqua(p.x,p.z)
+	var giu:bool=p.y<wl+.06
+	if giu and not g.has_meta("aq"):
+		g.set_meta("aq",true)
+		var k:=clampf(sqrt(g.mass)*.16*v*.4,.3,1.8)
+		fx.spruzzo(Vector3(p.x,wl,p.z),k)
+		snd.play("acqua" if g.mass<15 else "tonfo",p,clampf(k*.5,.2,.9),rnd(.85,1.15),5)
+	elif not giu and g.has_meta("aq"): g.remove_meta("aq")
+# chi cammina nell'acqua la muove
+func _passi_acqua(dt:float)->void:
+	psT-=dt
+	if psT>0 or not ui.acqua or w.pools.is_empty(): return
+	psT=.17
+	for s in sol:
+		if s.sp<.5 or not fx.near(s.pos(),26): continue
+		if w.acqua(s.x,s.z)>s.y-.02: fx.onda(s.x+rnd(-.15,.15),s.z+rnd(-.15,.15),clampf(s.sp*.16,.22,.7))
+	if pl.alive and pl.vel.length()>.4 and w.acqua(pl.x,pl.z)>pl.y-.02: fx.onda(pl.x+rnd(-.15,.15),pl.z+rnd(-.15,.15),clampf(pl.vel.length()*.18,.22,.8))
 # spasmi e strisciamento: impulsi veri sul ragdoll
 func _writhe(r:Dictionary,dt:float)->void:
 	var b:SBody=r.b
@@ -1892,6 +2833,8 @@ func _objective(dt:float)->void:
 		return
 	var de:=count(1)
 	var me:=pl.alive and todo(pl)<2.5 and w.in_trench(pl.x,pl.z)>0
+	# l'artigliere sta alla batteria: la trincea la prendono e la tengono i fanti
+	if pl.bt!=null or pl.cls=="comandante": me=breach and sol.any(func(s):return s.team==0 and s.st=="storm" and w.in_trench(s.x,s.z)>0)
 	if t<zero:
 		obj=["Attendi il fischio","%d s"%ceili(zero-t)+("" if absf(pl.z-w.tc(pl.x,own))<9 else ". Raggiungi la linea di partenza, a %d m"%roundi(absf(pl.z-w.tc(pl.x,own))))]
 		return
@@ -1910,7 +2853,7 @@ func _objective(dt:float)->void:
 			ui.sub("Sei dentro. Ora svuotala!" if me else "I tuoi sono dentro. Raggiungili!",true)
 			snd.play("whistle",null,.35)
 		return
-	left=de+int(res)
+	left=de+int(res)+arrivo
 	var h:=""
 	if left>0:
 		h="Resta 1 nemico" if left==1 else "Restano %d nemici"%left
@@ -1918,7 +2861,7 @@ func _objective(dt:float)->void:
 			var bd:=1e9
 			var b:Sol=null
 			for s in sol:
-				if s.team and s.st!="evac":
+				if s.team and not s.st in OUTS:
 					var d:=Vector2(s.x-pl.x,s.z-pl.z).length()
 					if d<bd:
 						bd=d
@@ -1932,7 +2875,12 @@ func _objective(dt:float)->void:
 			_taken()
 		else:
 			_finish(true)
+var arrivo:=0 # uomini che stanno ancora prendendo posto
+# pochi per passo: crearne diciassette insieme fermava il gioco proprio all'arrivo nella trincea
 func _garrison()->void:
+	arrivo+=1
+	var st0:=stage
+	var tg0:=tgt
 	var n:=13 if Q.att>45 else (11 if Q.att>30 else 8)
 	# due uomini dietro ogni barricata
 	for b in w.bars:
@@ -1952,8 +2900,8 @@ func _garrison()->void:
 	var C:=[]
 	for r in w.rooms:
 		if (int(r.k)==tgt or int(r.k)==sup()) and absf(r.x)<60:
-			for a in [-1.4,1.4]:
-				C.append([r.x+a,r.z-r.s*.2,2.0])
+			for a in [-1.0,1.0]:
+				C.append([r.x+a*(r.w*.5-.75),r.z-r.s*.2,2.0])
 	for q in w.nodes:
 		var k:=int(q.y)
 		if absf(q.x)<62 and (k==5 and tgt==-1 and q.z<w.tc(q.x,-1)-3 and q.z>w.tc(q.x,-2)-2 or k==sup() and sup()!=0 or k==tgt and tgt==last()):
@@ -1978,13 +2926,22 @@ func _garrison()->void:
 		elif k in [1,2]:
 			fer.medic(s)
 		k+=1
+		await get_tree().physics_frame
+		if stage!=st0 or tgt!=tg0 or over>0: break
+	arrivo-=1
 	for s in sol:
 		if s.team and s.gar==null and s.mg==null and s.ln==sup():
 			s.gar={"x":s.x,"z":s.z,"t":t+rnd(50,120)}
+func c0()->Vector3: return cam.global_position
+const Meteo:=preload("res://src/meteo.gd")
+var mt:Meteo
 func _weather(dt:float)->void:
-	var k:String=sc.get("weather","")
+	mt.update(dt)
+	snd.lv("rain",(.10+.34*mt.v.p)*(.45 if w.roofed(c0().x,c0().z) else 1.0) if mt.v.p>.03 else 0.0)
+	var k:String="snow" if mt.v.v>.05 else ("rain" if mt.v.p>.05 else "")
 	var c:=cam.global_position
-	if k!="":
+	# da alta in su pioggia e neve le disegna orizz.gd: queste occupavano centinaia di particelle di fumo
+	if k!="" and oz.prec==null and randf()<maxf(mt.v.v,mt.v.p)+.2:
 		for i in (3 if k=="snow" else 5):
 			var p:=c+Vector3(rnd(-13,13),rnd(1,8),rnd(-13,13))
 			if k=="snow":
@@ -1999,8 +2956,18 @@ func _weather(dt:float)->void:
 		fx.add("smoke",Vector3(x,w.h(x,z)+.7,z),Vector3(.5,.12,.2),2.0,rnd(5,8),rnd(8,13),Color(.42,.41,.39),.16)
 # --- soldati: movimento a ogni passo, decisioni a turni
 func _step(s:Sol,dt:float)->void:
+	if pl.imp!=null and is_same(pl.imp.s,s):
+		if pl.alive and pl.dy==null:
+			pl.hold_imp(s,dt)
+			return
+		# chi lo teneva sulla lama e' caduto: il nemico ne muore anche lui, non resta in piedi a gridare
+		pl.imp=null
+		s.b.rotation=Vector3(0,s.yaw,0)
+		kill(s,Vector3(rnd(-.4,.4),0,rnd(-.4,.4)),rnd(8,20),0,1)
+		return
 	if not is_instance_valid(s.b) or s.b.is_queued_for_deletion():
 		sol.erase(s)
+		s.morto=true
 		s.hp=-999
 		if s.mg!=null: s.mg.gun=null
 		if s.cn!=null: s.cn.gun=null
@@ -2019,8 +2986,11 @@ func _step(s:Sol,dt:float)->void:
 			_rise(s)
 		return
 	if pl.gr!=null and is_same(pl.gr.s,s):
-		pl.hold_enemy(s,dt)
-		return
+		if pl.alive and pl.dy==null:
+			pl.hold_enemy(s,dt)
+			return
+		pl.gr=null
+		s.b.rotation=Vector3(0,s.yaw,0)
 	if s.burn>0:
 		fire_.burning(s,dt)
 		if s.hp<=0:
@@ -2042,6 +3012,8 @@ func _step(s:Sol,dt:float)->void:
 			if s.hp<=0 or s.down>0:
 				return
 	# spostamento
+	var ox:=s.x
+	var oz:=s.z
 	s.sp=lerpf(s.sp,s.tsp,minf(1,dt*5))
 	if s.gu>0:
 		s.gu-=dt
@@ -2049,7 +3021,7 @@ func _step(s:Sol,dt:float)->void:
 	if s.sp>.05 and s.st!="climb":
 		var nx:=s.x+s.dx*s.sp*dt
 		var nz:=s.z+s.dz*s.sp*dt
-		var hh:=w.h(nx+s.dx*.25,nz+s.dz*.25)
+		var hh:=w.gy(nx+s.dx*.25,nz+s.dz*.25,s.y+.25)
 		var it:=w.in_trench(s.x,s.z)>0
 		if s.vault>0:
 			s.vault-=dt
@@ -2060,18 +3032,24 @@ func _step(s:Sol,dt:float)->void:
 		elif not it and w.solid(nx,nz,s.y):
 			s.x+=signf(s.x-w.blocks.reduce(func(a,b):return b if absf(b.x-s.x)<absf(a.x-s.x) else a).x+.01)*dt*2.4
 		elif hh-s.y>.8 and it:
+			# la parete non si attraversa: si scivola lungo il fosso, si torna verso il corridoio, alla fine ci si arrampica
 			s.stuck+=dt
 			var i:=w.node(s.x,s.z)
-			if i>=0 and s.stuck<1.2:
+			var gx:=w.gy(nx+s.dx*.25,s.z,s.y+.25)-s.y
+			var gz:=w.gy(s.x,nz+s.dz*.25,s.y+.25)-s.y
+			if s.stuck>3.0:
+				s.stuck=0
+				s.vault=1.0
+			elif gx<.7 and absf(s.dx)>.25: s.x=nx
+			elif gz<.7 and absf(s.dz)>.25: s.z=nz
+			elif i>=0:
 				var n:=w.nodes[i]
 				var l:=maxf(.01,Vector2(n.x-s.x,n.z-s.z).length())
-				s.x+=(n.x-s.x)/l*dt*2.2
-				s.z+=(n.z-s.z)/l*dt*2.2
-			else:
-				s.x=nx
-				s.z=nz
-				if s.stuck>1.6:
-					s.stuck=0
+				var ux:=s.x+(n.x-s.x)/l*dt*2.2
+				var uz:=s.z+(n.z-s.z)/l*dt*2.2
+				if w.gy(ux,uz,s.y+.25)-s.y<.8:
+					s.x=ux
+					s.z=uz
 		else:
 			s.x=nx
 			s.z=nz
@@ -2082,6 +3060,8 @@ func _step(s:Sol,dt:float)->void:
 				var u:=q.limit_length(dt*4.5)
 				s.x+=u.x
 				s.z+=u.y
+	if s.st!="climb" and s.vault<=0 and dcam<42 and (Engine.get_physics_frames()+int(s.seed*97.0))%3==0 and w.in_trench(s.x,s.z)>0: _scosta(s,dt*3.0)
+	if s.st!="climb": _soglia(s,ox,oz)
 	if s.st=="climb":
 		s.ct+=dt/1.25
 		s.want=PI if sg>0 else 0.0
@@ -2092,12 +3072,12 @@ func _step(s:Sol,dt:float)->void:
 			s.st="adv"
 			s.x=clampf(s.x,-90,90)
 	else:
-		var gy:=w.h(s.x,s.z)
+		var gy:=w.gy(s.x,s.z,s.y+.25)
 		s.vy=s.vy-9.8*dt if gy<s.y-.35 else 0.0
 		s.y=maxf(gy,s.y+s.vy*dt) if s.vy!=0 else lerpf(s.y,gy,minf(1,dt*12))
 	s.yaw+=ang(s.want-s.yaw)*minf(1,dt*7)
 	b.position=Vector3(s.x,s.y,s.z)
-	b.rotation.y=s.yaw
+	b.rotation.y=s.yaw+(PI if s.has_meta("back") else 0.0)
 	_anim(s)
 	# i lontani aggiornano l'animazione meno spesso
 	s.skipf+=1
@@ -2105,6 +3085,8 @@ func _step(s:Sol,dt:float)->void:
 	s.spawnt+=dt
 	if s.skipf>=n or s.blend.size()>0:
 		b.ap.advance(s.spawnt)
+		if s.st=="resa" or s.st=="pris": um.hands_up(s,s.spawnt)
+		elif s.gt in Umano.PST and s.gu<=0 and s.burn<=0 and s.stT<=0 and s.thr<=0 and s.st!="climb" and not s.has_meta("job"): um.pistol(s)
 		s.spawnt=0
 		s.skipf=0
 	if s.blend.size()>0:
@@ -2123,6 +3105,37 @@ func _step(s:Sol,dt:float)->void:
 		if s.blk<0:
 			s.blk=rnd(1.5,5)
 		b.face(s.scr,1.0 if s.blk<.12 else (.4 if s.supp>1 else 0.0))
+# le spalle hanno uno spessore: chi sfiora la parete ne viene scostato, invece di infilarci un braccio
+func _scosta(s:Sol,dt:float)->void:
+	var ux:=0.0
+	var uz:=0.0
+	for i in 8:
+		var a:=i*TAU/8
+		var c:=cos(a)
+		var n:=sin(a)
+		if w.gy(s.x+c*.34,s.z+n*.34,s.y+.25)-s.y>.75:
+			ux-=c
+			uz-=n
+	var l:=sqrt(ux*ux+uz*uz)
+	if l<.3: return
+	var k:=minf(1.1*dt,.07)/l
+	if w.gy(s.x+ux*k*3.0,s.z+uz*k*3.0,s.y+.25)-s.y<.5:
+		s.x+=ux*k
+		s.z+=uz*k
+# pareti e tetti dei ricoveri: si passa solo dalla porta
+func _soglia(s:Sol,ox:float,oz:float)->void:
+	if s.rm==0 and w.rfi(s.x,s.z)==0 and w.rfi(ox,oz)==0: return
+	var P:=w.porta(ox,oz,s.y,s.x,s.z)
+	if P.x!=s.x or P.y!=s.z: s.vault=0.0
+	s.x=P.x
+	s.z=P.y
+	if w.sali: s.y=maxf(s.y,w.rfs[w.rfi(s.x,s.z)-1].und-.40)
+	s.rm=w.sotto(s.x,s.z,s.y)
+# separati da un tetto o da una parete: niente mischia e niente lame attraverso il solaio
+func divisi(a,b)->bool:
+	if absi(a.rm)==absi(b.rm): return a.rm==0 and absf(a.y-b.y)>2.6
+	if a.rm<=0 and b.rm<=0: return absf(a.y-b.y)>1.5
+	return true
 # si rialza: dalla posa del ragdoll si fonde nell'animazione
 func _rise(s:Sol)->void:
 	var b:=s.b
@@ -2136,7 +3149,9 @@ func _rise(s:Sol)->void:
 		old.append(b.sk.get_bone_pose_rotation(i))
 	s.x=h.origin.x
 	s.z=h.origin.z
-	s.y=w.h(s.x,s.z)
+	# chi era caduto sul tetto resta sul tetto
+	s.y=w.gy(s.x,s.z,h.origin.y+.3)
+	s.rm=w.sotto(s.x,s.z,s.y)
 	s.yaw=atan2(-f.x,-f.z)
 	s.want=s.yaw
 	b.position=Vector3(s.x,s.y,s.z)
@@ -2210,9 +3225,10 @@ func _anim(s:Sol)->void:
 		s.b.play(n,bl,clampf(sp,.4,1.9) if not once else (1.0 if n!="throw" else 1.5),once)
 	else:
 		s.b.ap.speed_scale=clampf(sp,.4,1.9) if not once else s.b.ap.speed_scale
+	if s.has_meta("back") and n in ["walk","cwalk"]: s.b.ap.speed_scale=-absf(s.b.ap.speed_scale)
 	s.pose_=n
 	if s.b.gun:
-		s.b.gun.visible=s.mg==null or n!="mg"
+		if not s.gt in Umano.PST: s.b.gun.visible=(s.mg==null or n!="mg") and not s.has_meta("back") and not s.has_meta("spalla")
 # fendenti e lanci: istanti precisi
 func _timed(s:Sol,dt:float)->void:
 	if s.stT>0:
@@ -2222,20 +3238,36 @@ func _timed(s:Sol,dt:float)->void:
 			s.sv=null
 			var me:bool=f is Player
 			var d:=Vector2(f.x-s.x,f.z-s.z).length()
-			if d<2.2 and randf()<.72:
+			if d<2.2 and not divisi(s,f) and w.los(Vector3(s.x,s.y+1.35,s.z),Vector3(f.x,f.y+(.7 if me and f.prone>.5 or not me and f.crouch else 1.2),f.z)) and randf()<(.95 if s.has_meta("chg") else .78):
 				if me:
-					if f.alive and f.gr==null and f.mg==null and f.prone<.5 and f.mant<=0 and randf()<.55:
+					if f.alive and f.gr==null and f.mg==null and f.prone<.5 and f.mant<=0 and randf()<.20:
 						f.grapple(s)
 					elif f.alive and f.gr==null:
-						f.hurt(rnd(45,80),Vector3(s.x,s.y,s.z))
+						f.stab(s,s.has_meta("chg"))
 				elif f.hp>0 and f.down<=0:
 					var v:=Vector3(sin(s.yaw),0,cos(s.yaw))
-					var p:Vector3=f.b.bone(SBody.SPINE).origin
-					f.b.wound(SBody.CHEST,p-v*.12,.2)
+					# la testa uccide, il resto indebolisce: servono piu' colpi
+					var tx:=randf()
+					var bo:int=SBody.HEAD if tx<.10 else (SBody.SPINE if tx<.72 else [SBody.UPL,SBody.UPR,SBody.THL,SBody.THR].pick_random())
+					var p:Vector3=f.b.bone(bo).origin
+					f.b.wound(SBody.CHEST if bo==SBody.SPINE else bo,p-v*.12,.17)
 					fx.blood(p,v*.4+Vector3(0,.1,0),1.8)
 					snd.play("flesh",p,1,1,7)
-					w.stain(f.x,f.z,.6,0,.8)
-					kill(f,v*1.2,rnd(4,16) if randf()<.55 else 0.0,SBody.GUTS if randf()<.12 else 0,1,v*30)
+					w.stain(f.x,f.z,.5,0,.8)
+					f.hp-=999.0 if bo==SBody.HEAD else (rnd(55,95) if s.has_meta("chg") else rnd(24,46))
+					if s.has_meta("chg") and randf()<.4 and not s.nogun:
+						# la baionetta non esce: un colpo a bruciapelo per liberarla
+						var o2:=p-v*.6
+						fx.muzzle(o2,v)
+						snd.play(Snd.GUN.get(s.gt,"smle"),o2,.9,1,20)
+						fx.gore(p,8,4)
+						f.hp-=80.0
+						v*=2.2
+					if f.hp<=0: kill(f,v*1.2,0.0 if bo==SBody.HEAD else (rnd(4,16) if randf()<.55 else 0.0),SBody.GUTS if randf()<.12 else 0,2 if bo==SBody.HEAD else 1,v*12)
+					else:
+						stagger(f,v)
+						if bo in [SBody.THL,SBody.THR] and randf()<.5: f.set_meta("gin",rnd(4,8))
+			s.remove_meta("chg") if s.has_meta("chg") else null
 	if s.thr>0:
 		s.thr=minf(1.01,s.thr+dt*1.15)
 		if s.thr>.55 and not s.rel:
@@ -2246,22 +3278,140 @@ func _timed(s:Sol,dt:float)->void:
 			toss(s,Vector3(s.x,s.y+1.85,s.z),Vector3(d.x/L*v*.71,v*.68,d.y/L*v*.71),(sc.def if s.team else sc.att).nade,rnd(2.2,3.6))
 		if s.thr>1:
 			s.thr=0
+# una lama che non uccide: il corpo si piega un istante, poi risponde
+func stagger(s:Sol,v:Vector3)->void:
+	s.supp=minf(1.0,s.supp+.3)
+	s.yelT=.7
+	s.cd=minf(maxf(s.cd,.35),.9)
+	s.stT=0
+	s.x+=v.x*.18
+	s.z+=v.z*.18
+	if s.mg==null and s.gu<=0:
+		s.gu=.32
+		s.b.play("hit",.05,1.0,true)
+		s.pose_="hit"
+	snd.play("hurt",s.pos()+Vector3(0,1.5,0),.85,rnd(.9,1.1),9)
+# chi puo' essere un bersaglio, per fazione: l'elenco si rifa' una volta per passo, non a ogni domanda
+var vivi:=[[],[]]
+var vivT:=-1.0
 func _foe(s:Sol)->Array:
-	var b=null
-	var bd:=1e9
-	for q in sol:
-		if q.team!=s.team and q.st!="evac":
-			var d:=sqrt((q.x-s.x)*(q.x-s.x)+(q.z-s.z)*(q.z-s.z))*(3.0 if q.st=="wait" else (1.6 if q.med else 1.0))
-			if d<bd:
-				bd=d
-				b=q
-	if s.team==1 and pl.alive and not pl.seat is Tank:
-		var d:=Vector2(pl.x-s.x,pl.z-s.z).length()*1.25
-		if d<bd:
-			bd=d
-			b=pl
-	return [b,bd]
+	# la risposta vale un istante: chi ha il nemico lontano non lo cerca di nuovo a ogni riga del suo ragionamento
+	if t<s.foT:
+		var f=s.foR[0]
+		# anche "non vedo nessuno" e' una risposta: rifarla a ogni riga costava quattro sguardi alla volta
+		if f==null: return s.foR
+		if is_instance_valid(f) and (f.alive if f is Player else f.hp>0 and not f.st in OUTS): return s.foR
+	var R:=_foe2(s)
+	s.foR=R
+	s.foT=t+(.08 if R[1]<9.0 else (.14 if R[1]<30.0 else (rnd(.25,.42) if vicino<45.0 else rnd(.5,.85))))
+	return R
+var vicino:=0.0 # quanto era lontano il nemico piu' vicino, visto o no: chi e' lontano da tutti si guarda attorno meno spesso
+func _foe2(s:Sol)->Array:
+	if vivT!=t:
+		vivT=t
+		vivi=[[],[]]
+		for q in sol: if q.hp>0 and not q.st in OUTS: vivi[q.team].append(q)
+	# si reagisce solo a chi si vede: dal piu' vicino in poi, i primi quattro si guardano davvero, il resto non conta
+	var X:=s.x
+	var Z:=s.z
+	var L:Array=vivi[1-s.team]
+	var n:=L.size()
+	var me:bool=s.team==1 and pl.alive and not pl.seat is Tank and pl.bt==null
+	var D:=PackedFloat32Array()
+	D.resize(n+1)
+	for i in n:
+		var q:Sol=L[i]
+		D[i]=sqrt((q.x-X)*(q.x-X)+(q.z-Z)*(q.z-Z))*(3.0 if q.st=="wait" else (1.6 if q.med else 1.0)) if q.hp>0 else 1e9
+	D[n]=Vector2(pl.x-X,pl.z-Z).length()*1.25 if me else 1e9
+	vicino=1e9
+	var tanti:=4
+	for k in 4:
+		if k>=tanti: break
+		var bi:=-1
+		var bd:=130.0
+		for i in n+1:
+			if D[i]<bd:
+				bd=D[i]
+				bi=i
+		if bi<0: break
+		D[bi]=1e9
+		if k==0:
+			vicino=bd
+			# chi aspetta nel proprio fosso non scruta la terra di nessuno
+			if bd>30.0 and s.st in ["wait","lad"] and s.supp<=0: break
+			if bd>45.0: tanti=2
+		var q=pl if bi==n else L[bi]
+		if vede(s,q):
+			visto(s,q)
+			return [q,bd]
+	# chi e' appena sparito dietro un angolo si sente ancora: un attimo, poi lo si perde
+	var u=s.vq
+	if u!=null and t-s.vt<1.4 and is_instance_valid(u) and (u.alive if u is Player else u.hp>0 and not u.st in OUTS):
+		return [u,Vector2(u.x-X,u.z-Z).length()]
+	return [null,1e9]
+# un uomo vede davanti a se' e di lato; alle spalle solo chi gli e' quasi addosso, oppure se gli stanno sparando.
+# Terra, pareti, tetti, bunker e carri fermano lo sguardo
+func vede(s:Sol,q)->bool:
+	var dx:float=q.x-s.x
+	var dz:float=q.z-s.z
+	var d:=sqrt(dx*dx+dz*dz)
+	if d<.7: return not divisi(s,q)
+	if (s.rm!=0 or q.rm!=0) and divisi(s,q) and absi(s.rm)!=absi(q.rm) and (s.rm>0 or q.rm>0): return false
+	if d>2.6 and s.supp<.5 and (sin(s.yaw)*dx+cos(s.yaw)*dz)/d<-.20: return false
+	var eye:=Vector3(s.x,s.y+(1.12 if s.crouch else 1.58),s.z)
+	if q is Player:
+		# sdraiato e lontano e' una sagoma fra le zolle
+		if q.prone>.7 and d>22 and randf()<.6: return false
+		var h:float=q.eye().y-q.y
+		return w.los(eye,Vector3(q.x,q.y+h*.96,q.z)) or d<60 and w.los(eye,Vector3(q.x,q.y+h*.62,q.z))
+	var c:=.62 if q.crouch else 1.0
+	return w.los(eye,Vector3(q.x,q.y+1.52*c,q.z)) or d<45 and w.los(eye,Vector3(q.x,q.y+1.0*c,q.z))
+# prima di mirare bisogna accorgersi del bersaglio: un attimo di reazione, poi la mira si assesta
+func visto(s:Sol,q)->void:
+	if not is_same(s.vq,q) or t-s.vt>2.5:
+		s.v0=t
+		s.vq=q
+		s.cd=maxf(s.cd,rnd(.45,1.25))
+	s.vt=t
+	s.vx=q.x
+	s.vz=q.z
+# senza un nemico in vista si perlustra: la zona dove e' probabile che stia, non il punto esatto
+func cerca(s:Sol,v:float)->void:
+	if s.wp!=null and Vector2(s.wp.x-s.x,s.wp.z-s.z).length()<1.0: s.wp=null
+	if s.wp==null or randf()<.004:
+		var L:Array=vivi[1-s.team]
+		var cx:=s.x+rnd(-20,20)
+		var cz:=s.z+rnd(-8,8)
+		if t-s.vt<20 and s.vq!=null:
+			cx=s.vx
+			cz=s.vz
+		elif not L.is_empty():
+			var bd:=1e9
+			for i in 5:
+				var q:Sol=L.pick_random()
+				var d:=Vector2(q.x-s.x,q.z-s.z).length()
+				if d<bd:
+					bd=d
+					cx=q.x
+					cz=q.z
+			cx+=rnd(-9,9)
+			cz+=rnd(-9,9)
+		var a:=w.node(s.x,s.z)
+		var bd2:=1e9
+		for i in 40:
+			var j:=randi()%w.nodes.size()
+			var n:=w.nodes[j]
+			if int(n.y)==7: continue
+			var e:=Vector2(n.x-s.x,n.z-s.z).length()
+			if e<3 or e>42 or a>=0 and w.step_to(a,j)<0: continue
+			var d:=Vector2(n.x-cx,n.z-cz).length()
+			if d<bd2:
+				bd2=d
+				s.wp=n
+	if s.wp!=null: _trek(s,s.wp.x,s.wp.z,v)
 func _go(s:Sol,x:float,z:float,v:float)->bool:
+	var X=w.varco(s.x,s.z,s.y,s.rm,x,z) if s.rm!=0 or w.rfi(x,z)>0 else null
+	if X!=null: x=X.x;z=X.y
 	var dx:=x-s.x
 	var dz:=z-s.z
 	var d:=sqrt(dx*dx+dz*dz)
@@ -2274,7 +3424,7 @@ func _go(s:Sol,x:float,z:float,v:float)->bool:
 	s.tsp=v*(.45 if s.limp else 1.0)*(.88 if s.mask else (.6 if s.gd>1.5 else 1.0))
 	s.dx=dx/d
 	s.dz=dz/d
-	return d<.35
+	return d<.35 and X==null
 func _trek(s:Sol,x:float,z:float,v:float)->bool:
 	var d:=Vector2(x-s.x,z-s.z).length()
 	if d<.3:
@@ -2356,7 +3506,11 @@ func _flame_ai(s:Sol,dt:float)->bool:
 	if s.fj<=0:
 		var ux:=(X-s.x)/D
 		var uz:=(Z-s.z)/D
-		if D>7 and f!=null and not w.los(Vector3(s.x,s.y+1.5,s.z),Vector3(X,Y+.3,Z)):
+		if f!=null and (t-s.vt>.5 or not w.los(Vector3(s.x,s.y+1.35,s.z),Vector3(X,Y+.1,Z))):
+			return false
+		# mai contro la parete che ha davanti
+		var lib:=w.ground_ray(Vector3(s.x,s.y+1.25,s.z),Vector3(X-s.x,Y-s.y-1.15,Z-s.z).normalized(),4.0)
+		if lib>0 and lib<3.4 and D>lib+.8:
 			return false
 		for q in sol:
 			if q!=s and q.team==s.team:
@@ -2387,6 +3541,8 @@ func _think(s:Sol,dt:float)->void:
 	s.charge=false
 	s.rush=false
 	if s.gu>0 or s.stT>0 or s.thr>0:
+		return
+	if um.resa(s,dt) or um.nurse(s,dt) or um.fuga(s,dt) or um.gin(s,dt) or _via_fuoco(s) or um.busy(s,dt) or um.post(s,dt) or um.judge(s,dt) or um.charge(s,dt):
 		return
 	if s.st=="evac":
 		fer.evac(s,dt)
@@ -2436,7 +3592,7 @@ func _think(s:Sol,dt:float)->void:
 				s.up=1.0
 		elif s.st=="wait":
 			if s.away:
-				_trek(s,s.lad[0],s.lad[1]+1.0*sg,1.9 if Vector2(s.x-s.lad[0],s.z-s.lad[1]).length()>8 else 1.8)
+				_trek(s,s.lad[0],s.lad[1]+1.0*sg,4.4 if s.has_meta("rit") and out(s) else 1.9 if Vector2(s.x-s.lad[0],s.z-s.lad[1]).length()>8 else 1.8)
 			if T>zero and T>zero+s.wait:
 				s.st="lad"
 		elif s.st=="lad":
@@ -2455,89 +3611,7 @@ func _think(s:Sol,dt:float)->void:
 				s.y0=s.y
 				s.z0=s.z
 		elif s.st=="adv":
-			var fz:=w.tc(s.x,tgt)
-			var dz:=(s.z-fz)*sg
-			var v:=(3.5 if atk==0 else 2.5) if s.run else 1.7
-			if dz<95:
-				s.run=true
-			var cu=art.curtain(s.x)
-			if cu!=null and s.z<cu+34 and dz>30:
-				v=0
-				s.crouch=true
-			if dz<(34 if atk==0 else 20):
-				v=4.6 if atk==0 else 3.6
-				s.charge=true
-				if not s.yell and dz<27:
-					s.yell=true
-					s.yelT=1.7
-					snd.play("yell",Vector3(s.x,s.y+1.5,s.z),1.0,rnd(.92,1.08),13)
-			if s.cov>0 and s.hole!=null and Vector2(s.hole.x-s.x,s.hole.y-s.z).length()>.5:
-				s.ht+=dt
-				if s.ht>3:
-					s.hole=null
-					s.ht=0
-				else:
-					_go(s,s.hole.x,s.hole.y,3.6)
-			elif s.cov>0:
-				s.ht=0
-				s.cov-=dt
-				s.crouch=true
-				var F:=_foe(s)
-				var f=F[0]
-				if f!=null:
-					_face(s,f)
-					if F[1]<190 and s.supp<=0:
-						s.aim=true
-						if s.cd<0:
-							s.cd=rnd(1.8,3.6)
-							if w.los(Vector3(s.x,s.y+1.1,s.z),Vector3(f.x,f.y+1.5,f.z)):
-								shoot(s,Vector3(f.x,f.y+1.5,f.z),.0062)
-			else:
-				if (s.supp>.4 or randf()<dt*.12) and s.brave<.8 and dz>12:
-					s.cov=rnd(2.5,7)
-					var bh:=w.h(s.x,s.z)-.12
-					s.hole=null
-					for q in 9:
-						var a:=randf()*6.28
-						var e:=rnd(1,5.5)
-						var X:=s.x+cos(a)*e
-						var Z:=s.z+sin(a)*e
-						var H:=w.h(X,Z)
-						if H<bh and w.wire_at(X,Z)==null:
-							bh=H
-							s.hole=Vector2(X,Z)
-				s.th-=dt
-				if s.th<0 and dz>8:
-					s.th=rnd(.5,.9)
-					if s.brave>.18 and [s.z-1*sg,s.z-4*sg,s.z-7*sg].any(func(zz):return w.wire_at(s.lane,zz)!=null):
-						for k in range(1,22):
-							var done:=false
-							for q in [1,-1]:
-								var xx:=clampf(s.lane+q*k*1.4,-88,88)
-								if not done and not [-1,-4,-7,-10].any(func(o):return w.wire_at(xx,s.z+o*sg)!=null):
-									s.lane=xx
-									done=true
-							if done:
-								break
-				if w.wire_at(s.x,s.z)!=null:
-					v*=.16
-					s.crouch=true
-					if randf()<dt*.5:
-						snd.play("grunt",s.pos()+Vector3(0,1,0),.5)
-				if dz<26 and dz>9 and s.nade>0 and randf()<dt*.35:
-					s.nade-=1
-					s.rel=false
-					s.tg=Vector2(s.x+rnd(-2,2),fz+rnd(-1,1))
-					s.thr=.01
-					s.want=PI if sg>0 else 0.0
-				if dz<1.35 or dz<14 and w.in_trench(s.x,s.z)>0:
-					s.st="storm"
-				elif s.thr<=0:
-					var ax:=signf(s.lane-s.x)*minf(1,absf(s.lane-s.x)*.3) if absf(s.lane-s.x)>.4 else 0.0
-					_go(s,s.x+ax*2.2,s.z-2*sg,v)
-			var N:=_foe(s)
-			if N[1]<3.2:
-				_melee(s,N[0],N[1])
+			um.assault(s,dt)
 		elif s.st=="storm":
 			var F:=_foe(s)
 			var f=F[0]
@@ -2551,10 +3625,10 @@ func _think(s:Sol,dt:float)->void:
 					if s.cd<0:
 						s.cd=rnd(1.4,2.6)
 						shoot(s,Vector3(f.x,_aimh(f),f.z),.03)
-				elif s.nade>0 and d>6 and d<16 and randf()<dt*.16 and not sol.any(func(q):return q.team==s.team and Vector2(q.x-f.x,q.z-f.z).length()<4) and (s.team==1 or Vector2(pl.x-f.x,pl.z-f.z).length()>6):
+				elif s.nade>0 and d>6 and d<16 and not divisi(s,f) and randf()<dt*.16 and not sol.any(func(q):return q.team==s.team and Vector2(q.x-f.x,q.z-f.z).length()<4) and (s.team==1 or Vector2(pl.x-f.x,pl.z-f.z).length()>6):
 					s.nade-=1
 					s.rel=false
-					s.tg=Vector2(f.x,f.z)
+					s.tg=Vector2(s.vx,s.vz)
 					s.thr=.01
 					_face(s,f)
 				else:
@@ -2568,15 +3642,7 @@ func _think(s:Sol,dt:float)->void:
 						s.aim=true
 					else:
 						_trek(s,f.x,f.z,1.05)
-			else:
-				if s.wp==null or randf()<dt*.16:
-					for i in 25:
-						var n:=w.nodes[randi()%w.nodes.size()]
-						if todo(n)<2 and absf(todo(n))<40 and int(n.y)!=7 and Vector2(n.x-s.x,n.z-s.z).length()<34:
-							s.wp=n
-							break
-				if s.wp!=null and Vector2(s.wp.x-s.x,s.wp.z-s.z).length()>.8:
-					_trek(s,s.wp.x,s.wp.z,1.5)
+			else: cerca(s,1.5)
 	else:
 		var F:=_foe(s)
 		var f=F[0]
@@ -2606,14 +3672,16 @@ func _think(s:Sol,dt:float)->void:
 				if s.cd<0:
 					s.cd=rnd(1.5,2.9)
 					shoot(s,Vector3(f.x,_aimh(f),f.z),.034)
-			elif f!=null and s.nade>0 and d>5 and d<15 and s.supp<1 and randf()<dt*.09:
+			elif f!=null and s.nade>0 and d>5 and d<15 and s.supp<1 and not divisi(s,f) and randf()<dt*.09:
 				s.nade-=1
 				s.rel=false
 				s.tg=Vector2(f.x,f.z)
 				s.thr=.01
 				_face(s,f)
-			elif f!=null and (left<=4 or T>s.gar.t):
-				_trek(s,f.x,f.z,2.1)
+			elif f!=null and T>s.gar.t:
+				_trek(s,f.x,f.z,1.8)
+			elif left<=4 or T>s.gar.t:
+				cerca(s,1.3)
 			elif Vector2(s.x-s.gar.x,s.z-s.gar.z).length()>.7:
 				_trek(s,s.gar.x,s.gar.z,1.3)
 			else:
@@ -2640,7 +3708,7 @@ func _think(s:Sol,dt:float)->void:
 				shoot(s,Vector3(f.x,_aimh(f),f.z),.045)
 		else:
 			var X:=s.slot
-			var sz:=w.tc(X,L)+.70*sg
+			var sz:=w.tc(X,L)+.86*sg
 			var h:=Vector2(s.x-X,s.z-sz).length()
 			if h>.35:
 				_trek(s,X,sz,3.0 if h>3 else 1.6)
@@ -2674,9 +3742,30 @@ func _think(s:Sol,dt:float)->void:
 						s.tg=Vector2(q.x,q.z)
 						s.thr=.01
 					else:
-						shoot(s,Vector3(q.x,_aimh(q),q.z),.0182*tired()*((1.0 if q is Player else 1.3) if s.team==1 else 1.4))
+						# chi corre e' difficile da prendere, chi sta fermo allo scoperto no
+						shoot(s,Vector3(q.x,_aimh(q),q.z),.0182*(1.0+(.12*q.vel.length() if q is Player else .34*q.sp))*tired()*((1.0 if q is Player else 1.3) if s.team==1 else 1.4))
 						s.tq=null
 # fante davanti a un carro nemico: bombe a mano sotto la pancia, oppure via dalla sua strada
+# via dai depositi in fiamme: stanno per saltare
+func _via_fuoco(s:Sol)->bool:
+	for q in w.inter:
+		if q.has("smk") and s.st!="climb":
+			var d:=Vector2(s.x-q.x,s.z-q.z)
+			if d.length()<9.0:
+				if not s.has_meta("vf"):
+					var bd:=1e9
+					for n in w.nodes:
+						var l:=Vector2(n.x-q.x,n.z-q.z).length()
+						if l>13 and l<22:
+							var e:=Vector2(n.x-s.x,n.z-s.z).length()
+							if e<bd: bd=e;s.set_meta("vf",Vector2(n.x,n.z))
+				if s.has_meta("vf"):
+					var V:Vector2=s.get_meta("vf")
+					s.rush=true
+					_trek(s,V.x,V.y,4.6)
+					return true
+	if s.has_meta("vf"): s.remove_meta("vf")
+	return false
 func _anti_tank(s:Sol,dt:float)->bool:
 	for k in tanks:
 		if k.team==s.team or k.dead:
@@ -2702,7 +3791,7 @@ func _anti_tank(s:Sol,dt:float)->bool:
 func _target(s)->Variant:
 	var c:=[]
 	for q in sol:
-		if q.team==atk and q.st!="wait" and q.st!="lad" and out(q):
+		if q.team==atk and q.st!="wait" and q.st!="lad" and not q.st in OUTS and out(q):
 			c.append([Vector2(q.x-s.x,q.z-s.z).length()*rnd(.6,1.5),q])
 	if atk==0 and pl.alive and not pl.seat is Tank and (out(pl) or pl.mg!=null or pl.seat!=null) and not (pl.prone>.7 and randf()<.6):
 		c.append([Vector2(pl.x-s.x,pl.z-s.z).length()*rnd(.6,1.5),pl])
@@ -2712,29 +3801,31 @@ func _target(s)->Variant:
 		var eye:=Vector3(s.x,s.y+1.55,s.z)
 		if s.mg!=null:
 			var m:Dictionary=s.mg
-			if absf(ang(atan2(q.x-m.x,q.z-m.gz)-m.dir))>(.62 if m.bk and not m.flip else .95):
+			if absf(ang(atan2(q.x-m.gx,q.z-m.gz)-m.dir))>(.62 if m.bk and not m.flip else .95):
 				continue
 			if m.bk and not m.flip:
-				eye=Vector3(m.x,m.y+.03,m.gz+cos(m.dir)*1.5)
+				eye=Vector3(m.gx,m.y+.03,m.gz+cos(m.dir)*1.5)
+		elif (q.z-s.z)*sg<-3.0: continue
 		if w.los(eye,Vector3(q.x,_aimh(q)+.15,q.z)):
+			visto(s,q)
 			return q
 	return null
 func _target_a(m:Dictionary)->Variant:
 	var c:=[]
 	for q in sol:
-		if q.team!=atk and (q.up>0 or q.mg!=null) and q.down<=0:
-			c.append([Vector2(q.x-m.x,q.z-m.gz).length()*rnd(.6,1.6),q])
+		if q.team!=atk and (q.up>0 or q.mg!=null) and q.down<=0 and not q.st in OUTS:
+			c.append([Vector2(q.x-m.gx,q.z-m.gz).length()*rnd(.6,1.6),q])
 	c.sort_custom(func(a,b):return a[0]<b[0])
 	for i in mini(5,c.size()):
 		var q=c[i][1]
-		var dx:float=q.x-m.x
+		var dx:float=q.x-m.gx
 		var dz:float=q.z-m.gz
 		var L:=sqrt(dx*dx+dz*dz)
-		if absf(ang(atan2(dx,dz)-m.dir))>.95 or not w.los(Vector3(m.x,m.y+.05,m.gz),Vector3(q.x,q.y+1.5,q.z)):
+		if absf(ang(atan2(dx,dz)-m.dir))>.95 or not w.los(Vector3(m.gx,m.y+.05,m.gz),Vector3(q.x,q.y+1.5,q.z)):
 			continue
 		var safe:=func(x:float,z:float)->bool:
-			var k:float=((x-m.x)*dx+(z-m.gz)*dz)/L
-			return k<0 or k>L or absf((x-m.x)*dz-(z-m.gz)*dx)/L>1.2+k*.03
+			var k:float=((x-m.gx)*dx+(z-m.gz)*dz)/L
+			return k<0 or k>L or absf((x-m.gx)*dz-(z-m.gz)*dx)/L>1.2+k*.03
 		if sol.all(func(f):return f.team!=atk or not f.st in ["adv","storm","out"] or safe.call(f.x,f.z)) and (atk==1 or not out(pl) or safe.call(pl.x,pl.z)):
 			return q
 	return null
@@ -2752,16 +3843,21 @@ func _run_mg(m:Dictionary,s:Sol,dt:float)->void:
 				m.b=0
 				break
 			var ty:float=e.y+((.25 if pl.prone>.5 else (.8 if pl.crouch>.5 else 1.05)) if e is Player else (1.0 if m.team==1 else 1.45))
-			var dx:float=e.x-m.x
+			var dx:float=e.x-m.gx
 			var dz:float=e.z-m.gz
 			m.yaw=atan2(dx,dz)+sin(t*2.3+m.x)*.035*(1.0 if s.team!=atk else .4)
 			m.pit=atan2(ty-m.y,sqrt(dx*dx+dz*dz))
+			if m.has("er"):
+				m.er*=.90
+				m.yaw+=m.er.x
+				m.pit+=m.er.y
 			aim_mg(m)
-			burst(m,s,m.yaw,m.pit,(.015 if m.q is Player else .020)*tired())
+			burst(m,s,m.yaw,m.pit,(.022 if m.q is Player else .022)*(1.0+(.08*m.q.vel.length() if m.q is Player else m.q.sp*(.50+22.0/maxf(10.0,Vector2(m.q.x-m.gx,m.q.z-m.gz).length()))))*tired())
 		else:
 			m.q=_target(s) if s.team!=atk else _target_a(m)
-			m.b=int(rnd(12,34)) if m.q!=null else 0
-			m.t=rnd(.7,2.4) if m.q!=null else .6
+			m.b=int(rnd(10,26)) if m.q!=null else 0
+			m.er=Vector2(rnd(-1,1),rnd(-.35,.6))*(.050 if m.q is Player else .018)
+			m.t=(rnd(.7,2.4) if m.q is Player else rnd(1.4,3.8)) if m.q!=null else .6
 
 # --- fasi della battaglia: chi attacca (atk), da quale linea (own) e quale linea e' contesa (tgt)
 # le linee sono 1 e 2 per i tuoi, -1, -2 e -3 per il nemico; sg vale 1 se l'attacco va verso il nord della mappa
@@ -2771,6 +3867,7 @@ var tgt:=-1
 var sg:=1.0
 var stage:="att"
 var camp:=false
+var rov:=false # si gioca dalla parte di chi, quel giorno, fu attaccato
 var grip:=1.0
 var wave:=0
 var waves:Array=[]
@@ -2779,11 +3876,14 @@ var endt:=0.0
 var aq:=0 # attaccanti ancora da far uscire
 var aqt:=0.0
 var lostg:=false
+var spe=null # batteria che il comandante puo' guardare
 var bomb:Array=[] # ricoveri minati dal giocatore
 func sup()->int:
 	# linea di riserva di chi difende la linea contesa
-	if tgt==1: return 2
-	if stage=="def": return -1 if tgt==-2 else 0
+	if stage=="def":
+		if tgt==1: return 2
+		if tgt==2: return 3 if w.ln.has(3) else 0
+		return -1 if tgt==-2 else 0
 	return -2 if tgt==-1 else 0
 # ultima linea nemica, linea da tenere contro il contrattacco e punto da cui il nemico ritorna
 func last()->int: return -3 if w.ln.has(-3) else -2
@@ -2805,11 +3905,12 @@ func zmin(x:float)->float:
 	return w.line(x,-3)-42 if w.ln.has(-3) else maxf(-198.0,minf(w.line(x,-1)-58,w.line(x,-4)-5))
 func home()->int:
 	# si rientra dalla trincea da cui e' partito l'attacco, o da quella subito dietro la linea che si difende
-	return own if stage=="att" else {-2:-1,-3:-2,-1:1,1:2}.get(tgt,tgt)
+	# in difesa si rientra direttamente nella trincea da tenere
+	return own if stage=="att" else tgt
 func count(tm:int)->int:
 	var n:=0
 	for s in sol:
-		n+=int(s.team==tm and s.st!="evac")
+		n+=int(s.team==tm and s.hp>0 and not s.st in OUTS and not s.has_meta("inf") and not (tm==1 and s.has_meta("hq") and tgt!=last()))
 	return n
 func _slot(s:Sol,k:int)->void:
 	s.ln=k
@@ -2846,8 +3947,9 @@ func _begin(kind:String,a:int,o:int,tg:int,prep:float)->void:
 	_spawn_tanks.call_deferred()
 	var n:=0
 	for s in sol:
-		if s.st=="evac":
+		if s.st in OUTS:
 			continue
+		for k in ["job","rit"]: if s.has_meta(k): s.remove_meta(k)
 		s.gar=null
 		s.cov=0
 		s.ex=null
@@ -2896,7 +3998,7 @@ func _build_marks()->void:
 	marks=Node3D.new()
 	marks.visible=false
 	add_child(marks)
-	for e in [[tgt,Color(.95,.18,.12),"Trincea nemica" if atk==0 else ("La trincea da tenere" if stage=="def" else "Trincea nemica")],[home(),Color(.45,.78,1.0),"La tua trincea"]]:
+	for e in [[tgt if stage=="att" else own,Color(.95,.18,.12),"Trincea nemica"],[home(),Color(.45,.78,1.0),"La tua trincea" if stage=="att" else "La trincea da tenere"]]:
 		var k:int=e[0]
 		if not w.ln.has(k):
 			continue
@@ -2944,6 +4046,25 @@ func _build_marks()->void:
 			l.set_meta("k",k)
 			l.set_meta("t",e[2])
 			marks.add_child(l)
+	for q in w.hq+[{"tm":0,"mira":true,"peri":Vector3.ZERO}]:
+		if q.tm!=0: continue
+		var l:=Label3D.new()
+		l.font_size=36
+		l.pixel_size=.0012
+		l.modulate=Color(1.0,.82,.38)
+		l.outline_size=10
+		l.outline_modulate=Color(0,0,0,.85)
+		l.billboard=BaseMaterial3D.BILLBOARD_ENABLED
+		l.no_depth_test=true
+		l.fixed_size=true
+		l.render_priority=4
+		l.position=Vector3(q.peri.x,w.h(q.peri.x,q.peri.z)+3.0,q.peri.z)
+		if q.has("mira"):
+			l.set_meta("mira",true)
+			l.modulate=Color(1.0,.45,.28)
+			l.visible=false
+		else: l.set_meta("hq",q)
+		marks.add_child(l)
 # aggiorna le distanze quando si tiene premuto il tasto
 func marks_show(on:bool)->void:
 	if marks==null:
@@ -2951,7 +4072,19 @@ func marks_show(on:bool)->void:
 	if on:
 		var best:={}
 		for c in marks.get_children():
-			if c is Label3D:
+			if c is Label3D and c.has_meta("hq"):
+				# solo chi comanda sa dov'e' il posto di comando
+				var q:Dictionary=c.get_meta("hq")
+				c.visible=pl.cls=="comandante" and not q.r.get("gone",false)
+				c.text="Il tuo rifugio, con il periscopio: %d m"%roundi(Vector2(q.peri.x-pl.x,q.peri.z-pl.z).length())
+			elif c.has_meta("mira"):
+				c.visible=pl.cls=="comandante" and cm.mira!=null
+				if c.visible:
+					c.position=Vector3(cm.mira.x,w.h(cm.mira.x,cm.mira.z)+3.2,cm.mira.z)
+					c.text="Da battere: %s, %s — %d m"%[cm.mira.t,Cmd._grid(cm.mira.x,cm.mira.z),roundi(Vector2(cm.mira.x-pl.x,cm.mira.z-pl.z).length())]
+			elif c is MultiMeshInstance3D: c.visible=pl.cls!="comandante"
+			elif c is Label3D and pl.cls=="comandante": c.visible=false
+			elif c is Label3D:
 				var k:int=int(c.get_meta("k"))
 				var dx:float=absf(c.position.x-pl.x)
 				if not best.has(k) or dx<best[k][0]:
@@ -2985,7 +4118,13 @@ func _foes()->String:
 # uomini gia' appostati nella linea da assalire, piu' una riserva nei ricoveri
 func _man(k:float)->void:
 	res=maxf(8,Q.def*.7)
-	for i in int(Q.def*k): _spawn_def(null,false,tgt)
+	arrivo+=1
+	var tg0:=tgt
+	for i in maxi(0,int(Q.def*k)-maxi(0,count(1)-int(Q.def*.5))):
+		_spawn_def(null,false,tgt)
+		await get_tree().physics_frame
+		if tgt!=tg0: break
+	arrivo-=1
 # trincea svuotata: si passa alla difesa
 func _taken()->void:
 	if tgt==last():
@@ -2993,6 +4132,12 @@ func _taken()->void:
 		return
 	var n:=int(Q.att)
 	waves=[int(n*.36),int(n*.43),int(n*.50)]
+	if tgt>0:
+		# una linea propria ripresa: il nemico ritenta da quella di prima
+		waves=[int(n*.36),int(n*.46)]
+		_begin("def",1,tgt-1 if tgt>1 else -1,tgt,46)
+		ui.sub("La trincea è di nuovo vostra. I %s ci riproveranno."%_foes(),true)
+		return
 	_begin("def",1,rear(),keep(),52)
 	ui.sub("Trincea presa. I %s torneranno a riprendersela."%_foes(),true)
 	ui.hint("Rifornisciti nei depositi, gira le mitragliatrici catturate, copri %s."%("la seconda linea" if keep()==-2 else "la trincea conquistata"),12)
@@ -3002,6 +4147,16 @@ func _held()->void:
 		_man(.6)
 		ui.sub("Contrattacco respinto. Si va avanti!",true)
 		ui.hint("La terza linea è a cinquanta metri. Preparati a uscire." if last()==-3 else "Ripiegano nella seconda linea, qui dietro. Preparati a riprenderla.",10)
+	elif tgt>1:
+		_begin("att",0,tgt,tgt-1,34)
+		_man(.6)
+		ui.sub("Li avete fermati. Ora riprendete la linea perduta!",true)
+		ui.hint("La trincea che vi hanno preso è qui davanti. Preparati a uscire.",10)
+	elif rov:
+		_begin("att",0,1,-1,40)
+		_man(.7)
+		ui.sub("L’attacco è spezzato. Ora tocca a voi!",true)
+		ui.hint("Contrattacco: si esce al fischio verso la trincea dei %s."%_foes(),10)
 	else:
 		_begin("att",0,1,-1,34)
 		_man(.7)
@@ -3017,6 +4172,13 @@ func _fallen()->void:
 		ui.sub("La trincea è perduta. Ripiegate!",true)
 		ui.hint("Torna alla tua trincea di partenza prima che arrivino.",12)
 		snd.play("whistle",null,.5)
+	elif rov and tgt>0 and w.ln.has(tgt+1):
+		var n:=int(Q.att)
+		waves=[maxi(3,int(n*.40)-count(1)),int(n*.36),int(n*.42)]
+		_begin("def",1,tgt,tgt+1,44)
+		ui.sub("La linea è caduta. Ripiegate su quella dietro!",true)
+		ui.hint("%s mostra la trincea da tenere: raggiungila per i camminamenti."%Keys.key("look"),12)
+		snd.play("whistle",null,.5)
 	else:
 		_finish(false)
 func _finish(win:bool)->void:
@@ -3028,13 +4190,16 @@ func _finish(win:bool)->void:
 # le mitragliatrici riprese dal nemico tornano al loro posto
 func _unflip()->void:
 	for m in mgs:
-		if m.k<0 and m.flip and m!=pl.mg:
+		if m.k0<0 and m.flip and m!=pl.mg and m!=pl.carry:
 			m.flip=false
+			m.k=m.k0
+			m.bk=m.bk0 and w.blocks.any(func(q):return absf(q.x-m.x0)<.5 and q.k==m.k0)
+			m.gx=m.x0
 			m.team=1
 			m.x=m.x0
 			var z0:=w.tc(m.x,m.k)
-			m.gz=z0+1.42
-			m.z=z0+.66
+			m.gz=z0+1.56
+			m.z=z0+.80
 			m.dir=0.0
 			m.yaw=0.0
 			m.pit=0.0
@@ -3047,7 +4212,7 @@ func _spawn_wave()->void:
 	var x:=rnd(-52,52)
 	# mai addosso al giocatore che si e' spinto oltre la linea
 	for i in 12:
-		if Vector2(x-pl.x,w.tc(x,own)-pl.z).length()>26: break
+		if pl==null or Vector2(x-pl.x,w.tc(x,own)-pl.z).length()>26: break
 		x=rnd(-60,60)
 	var s:=_mk(1,x,w.tc(x,own)+rnd(-.3,.3),0)
 	s.brave=randf()
@@ -3058,22 +4223,56 @@ func _spawn_wave()->void:
 		fer.medic(s)
 	elif randf()<.12 and sol.filter(func(q):return q.team==1 and q.fl).size()<2:
 		_flamer(s)
+# attaccante vero: chi e' gia' uscito dalla sua trincea o sta per farlo. Comandanti, infermieri, serventi e chi resta
+# di guarnigione non contano: tenevano aperta l'ondata senza che arrivasse piu' nessuno
+func viene(s:Sol)->bool:
+	if s.team!=atk or s.hp<=0 or s.st in OUTS or s.st=="fuga" or s.has_meta("hq") or s.has_meta("inf") or s.has_meta("rit"): return false
+	if s.st in ["adv","storm","climb"] or out(s): return true
+	if s.cmd or s.mg!=null or s.cn!=null or not s.st in ["wait","lad","out"]: return false
+	var m:=zero+s.wait-t
+	return m<14.0 and m>-24.0
+# chi non ce l'ha fatta torna indietro: a vista ripiega davvero, lontano dagli occhi sparisce nella nebbia
+func _ritirata()->void:
+	for s in sol.duplicate():
+		if s.team!=atk or s.hp<=0 or s.st in OUTS or s.has_meta("rit") or not out(s) and s.st!="climb": continue
+		if s.down>0 or s.burn>0: continue
+		if d_cam(s.pos())>70 and not cam.is_position_in_frustum(s.pos()+Vector3(0,1,0)):
+			sol.erase(s)
+			s.morto=true
+			s.hp=-999
+			if s.mg!=null: s.mg.gun=null
+			if s.cn!=null: s.cn.gun=null
+			s.b.queue_free()
+			continue
+		s.set_meta("rit",true)
+		if s.mg!=null:
+			s.mg.gun=null
+			s.mg=null
+		if s.cn!=null:
+			s.cn.gun=null
+			s.cn=null
+		s.hole=null
+		s.pat=null
+		s.ex=null
+		s.fl=false if s.fl and s.tank==null else s.fl
+		_start(s,1e6)
 # tenuta della trincea durante il contrattacco
 func _defend(dt:float)->void:
-	var name2:String={-2:"la seconda linea",-1:"la trincea conquistata"}.get(tgt,"la tua trincea")
+	var name2:String={-2:"la seconda linea",-1:"la trincea conquistata",2:"la seconda linea",3:"la terza linea"}.get(tgt,"la tua trincea")
 	if t<zero:
 		var far:=absf(pl.z-w.tc(pl.x,tgt))
-		obj=["Prepara la difesa","Contrattacco fra %d s"%ceili(zero-t)+(". Raggiungi %s, a %d m"%[name2,roundi(far)] if far>6 else "")]
+		obj=["Prepara la difesa",("Contrattacco" if tgt<0 or not rov else "Attacco")+" fra %d s"%ceili(zero-t)+(". Raggiungi %s, a %d m"%[name2,roundi(far)] if far>6 else "")]
 		return
 	var inv:=0
 	var en:=0
 	var dfd:=0.0
 	for s in sol:
-		if s.team==atk and s.st!="evac":
-			en+=1
-			if absf(todo(s))<9 and w.in_trench(s.x,s.z)>0 and s.st=="storm":
-				inv+=1
-		elif absf(s.z-w.tc(s.x,tgt))<7:
+		if s.team==atk:
+			if viene(s):
+				en+=1
+				if absf(todo(s))<9 and w.in_trench(s.x,s.z)>0 and s.st=="storm":
+					inv+=1
+		elif not s.st in OUTS and absf(s.z-w.tc(s.x,tgt))<7:
 			dfd+=1
 	if pl.alive and absf(pl.z-w.tc(pl.x,tgt))<9:
 		dfd+=3
@@ -3092,7 +4291,7 @@ func _defend(dt:float)->void:
 		snd.play("whistle",Vector3(rnd(-30,30),w.h(0,w.tc(0,own))+2,w.tc(0,own)),1.3,.86,40)
 		snd.play("warcry",Vector3(rnd(-25,25),w.h(0,w.tc(0,own))+2,w.tc(0,own)),1.3,.92,42)
 		ui.sub(["Arrivano!","Un’altra ondata!","Ultima ondata, tenete!"][mini(wave-1,2)],true)
-	obj=["Respingi il contrattacco" if tgt==keep() else "Difendi la tua trincea","Ondata %d di %d, restano %d nemici. Trincea tenuta al %d%%"%[wave,waves.size(),left,roundi(grip*100)]]
+	obj=["Respingi il contrattacco" if tgt==keep() else ("Difendi la tua trincea" if tgt<2 else "Difendi "+name2),"Ondata %d di %d, %d nemici all’attacco. Trincea tenuta al %d%%"%[wave,waves.size(),left,roundi(grip*100)]]
 	if inv>0 and grip<.5 and randf()<dt*.12:
 		ui.sub("Sono dentro! Ricacciateli!")
 	if grip<=0 and (dfd<1.0 or inv>=3 and dfd<2.0):
@@ -3100,38 +4299,31 @@ func _defend(dt:float)->void:
 	elif wave>=waves.size() and aq==0 and left<=maxi(1,int(Q.att*.12)):
 		endt+=dt
 		if left<=0 or endt>9:
-			# i pochi rimasti tornano indietro e spariscono nella nebbia
-			for s in sol.duplicate():
-				if s.team==1:
-					if Vector2(s.x-pl.x,s.z-pl.z).length()>28 or left<=2:
-						sol.erase(s)
-						s.hp=-999
-						if s.mg!=null:
-							s.mg.gun=null
-						s.b.queue_free()
-			if count(1)==0 or endt>30:
+			_ritirata()
+			# si riparte quando fuori non c'e' piu' nessuno; chi e' rimasto nella sua trincea la difendera'
+			if endt>4 and not sol.any(func(s):return s.team==atk and s.hp>0 and out(s) and not s.st in OUTS and todo(s)<absf(w.tc(s.x,own)-w.tc(s.x,tgt))*.8) or endt>30:
 				_held()
 # granata dentro un ricovero: spegne una riserva nemica
 func mine_dugout(d:Array)->void:
-	bomb.append([d,1.7])
-	d.append(true)
-	res=maxf(0,res-1)
+	bomb.append([d,2.0])
 	snd.play("click",null,.6)
+func _room_of(d:Array):
+	for r in w.rooms: if r.has("zt") and is_equal_approx(r.x,d[0]) and is_equal_approx(r.zt,d[1]): return r
+	return null
 func _bombs(dt:float)->void:
 	for b in bomb:
 		b[1]-=dt
-		if b[1]<=0:
-			var p:=Vector3(b[0][0],w.h(b[0][0],b[0][1])+.7,b[0][1])
-			var dz:=-signf(b[0][2])*(-1.0)
-			snd.play("gren",p,1.1,.7,18)
-			fx.light(p,9,9,.25)
-			for i in 14:
-				fx.add("smoke",p,Vector3(rnd(-.7,.7),rnd(.2,1.2),dz*rnd(1.5,4.5)),.25,rnd(1.0,2.2),rnd(1.5,3.5),fx.dust*.7,.85)
-			for i in 12:
-				fx.add("flame",p,Vector3(rnd(-.5,.5),rnd(0,.8),dz*rnd(2,5)),.15,.7,.25,Color(1.4,1.1,.8))
-			fx.gore(p,8,4)
-			pl.shake=maxf(pl.shake,.5)
-			snd.play("scream",p,.9,.9,9)
+		if b[1]>0: continue
+		var r=_room_of(b[0])
+		if r==null or r.get("gone",false): continue
+		boom(r.x+rnd(-.4,.4),r.z+rnd(-.3,.3),.5,pl,170.0,r.f+.4)
+		var dr:=signf(r.z0-r.z2)
+		var p:=Vector3(r.x,r.f0+.7,r.z0)
+		# la vampa e il fumo escono dalla scala
+		for i in 16: fx.add("smoke",p,Vector3(rnd(-.5,.5),rnd(.3,1.4),dr*rnd(1.5,5.0)),.25,rnd(1.0,2.4),rnd(1.5,4.0),fx.dust*.7,.85)
+		for i in 10: fx.add("flame",p,Vector3(rnd(-.4,.4),rnd(0,.8),dr*rnd(2,5)),.15,.7,.25,Color(1.4,1.1,.8))
+		pl.shake=maxf(pl.shake,.5)
+		if randf()<.7: snd.play("scream",p,.9,.9,9)
 	bomb=bomb.filter(func(b):return b[1]>0)
 # un uomo senza scampo tiene la granata stretta al petto: raro, ma succede
 func _suicide(s:Sol,dt:float)->bool:
@@ -3146,6 +4338,6 @@ func _suicide(s:Sol,dt:float)->bool:
 			var p:=s.pos()
 			kill(s,Vector3(0,3,0),0,_limb_mask(3)|SBody.GUTS,1,Vector3(0,60,0))
 			_chunk(p+Vector3(0,1,0),6,Vector3(0,3,0))
-			boom(p.x,p.z,.48,s,190)
+			boom(p.x,p.z,.48,s,190,p.y)
 		return true
 	return false

@@ -8,6 +8,7 @@ uniform sampler2D tw : source_color, repeat_enable, filter_linear_mipmap_anisotr
 uniform int camo=0; // 1 schema Solomon inglese, 2 chiazze francesi, 3 grigio tedesco
 uniform vec3 mud=vec3(.10,.075,.045);uniform float wet=.2;uniform float mudh=1.1;
 instance uniform float burnt=0.0;
+instance uniform float brace=1.0; // le braci si spengono
 varying vec3 p;varying vec3 on;varying vec4 vc;
 float h3(vec3 q){q=fract(q*.3183099+.1);q*=17.0;return fract(q.x*q.y*q.z*(q.x+q.y+q.z));}
 float n3(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.0-2.0*f);return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}
@@ -39,7 +40,7 @@ void fragment(){
 	float mh=1.0-smoothstep(.10,mudh,p.y+(a-.5)*.9+(b-.5)*.5);float sp=smoothstep(.70,.78,b*.45+c*.55)*(1.0-smoothstep(.4,2.0,p.y));float up=smoothstep(.6,.95,on.y)*smoothstep(.35,.7,a)*.55;
 	float md=clamp(max(max(mh,sp),up)*.95,0.0,.95);o=mix(o,mud*(.55+.75*c)*(1.0+.3*b),md);r=mix(r,mix(.95,.55,wet*b),md);m*=1.0-md;
 	o*=mix(1.0,.78,wet);r=clamp(r-.18*wet*(1.0-md),.2,1.0);
-	if(burnt>0.0){float q=smoothstep(1.05-burnt*1.1,1.25-burnt*1.1,n3(p*1.7)*.6+p.y*.16+.2*b);o=mix(o,vec3(.014,.012,.011)*(.6+d),q);r=mix(r,.95,q);m*=1.0-q;float g=smoothstep(.62,.74,n3(p*5.0+vec3(0.0,-TIME*.25,0.0)))*q*burnt;EMISSION=vec3(1.0,.24,.04)*g*.55*(.7+.3*sin(TIME*7.0+p.x*5.0));}
+	if(burnt>0.0){float q=smoothstep(1.05-burnt*1.1,1.25-burnt*1.1,n3(p*1.7)*.6+p.y*.16+.2*b);o=mix(o,vec3(.014,.012,.011)*(.6+d),q);r=mix(r,.95,q);m*=1.0-q;float g=smoothstep(.60,.82,n3(p*17.0)*.62+n3(p*5.0+vec3(0.0,-TIME*.12,0.0))*.42)*q*burnt*brace;EMISSION=vec3(1.0,.17,.02)*g*g*.5*(.8+.2*sin(TIME*3.0+p.x*5.0+p.z*9.0));}
 	vec3 nt=texture(tn,uv*.9).xyz*2.0-1.0;vec3 N=NORMAL;vec3 wn=on+vec3(0.0);
 	vec3 T=an.y>.7?vec3(1,0,0):(an.x>an.z?vec3(0,0,1):vec3(1,0,0)),B=an.y>.7?vec3(0,0,1):vec3(0,1,0);float k=vc.a>.3&&vc.a<.75?.25:(.38+.5*md);
 	NORMAL=normalize(N+(VIEW_MATRIX*(MODEL_MATRIX*vec4(T*nt.x*k+B*nt.y*k,0.0))).xyz);

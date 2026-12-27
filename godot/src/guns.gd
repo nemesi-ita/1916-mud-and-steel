@@ -26,7 +26,7 @@ func _add(type:String,tm:int,k:int,at:bool)->void:
 	var bs:=-1.0
 	for i in 70:
 		var x:=rnd(-52,52)
-		var z:=w.tc(x,k)+fz*1.42 if small else w.line(x,k)-fz*rnd(7,15)
+		var z:=w.tc(x,k)+fz*1.56 if small else w.line(x,k)-fz*rnd(7,15)
 		if small and (w.steep(x,k,.9) or w.bunk.any(func(b):return absf(b-x)<4.5)) or not small and _bad(x,z):
 			continue
 		if g.mgs.any(func(m):return absf(m.x-x)<5 and absf(m.gz-z)<12) or cans.any(func(c):return absf(c.x-x)<11 and c.team==tm):
@@ -218,7 +218,7 @@ func _target(c:Dictionary)->Variant:
 	if c.small:
 		for m in g.mgs:
 			if m.team!=c.team and m.gun!=null:
-				var p:=Vector3(m.x,m.y+.2,m.gz)
+				var p:=Vector3(m.gx,m.y+.2,m.gz)
 				if o.distance_to(p)<bd and _arc(c,p,.55) and g.w.los(o,p):
 					bd=o.distance_to(p)
 					best=m
@@ -229,7 +229,7 @@ func _target(c:Dictionary)->Variant:
 		if g.sol.is_empty():
 			break
 		var s:Sol=g.sol[randi()%g.sol.size()]
-		if s.team==c.team or s.st in ["wait","lad","evac"] or s.down>0:
+		if s.team==c.team or s.st in ["wait","lad","evac","resa","pris"] or s.down>0:
 			continue
 		var p:=s.pos()+Vector3(0,1.2,0)
 		if o.distance_to(p)>bd or not _arc(c,p,.55):
@@ -282,14 +282,15 @@ func fire(c:Dictionary,who,spr:float)->bool:
 	var d:Vector3=c.arm.global_basis.z.normalized()
 	d=(d+Vector3(randf()+randf()-1,(randf()+randf()-1)*.6,randf()+randf()-1)*spr).normalized()
 	var o:Vector3=c.arm.global_position+d*(c.L+.1)
-	blast_muzzle(o,d,.7 if c.small else 1.35,who is Player)
+	if c.small: blast_muzzle(o,d,.7,who is Player)
+	else: g.fx.sparo(o,d,1.15,who is Player)
 	g.snd.play(c.snd,null if who is Player else o,1.0,1.0,26 if c.small else 40)
 	_point(c)
 	if c.mode=="case" and not c.small:
 		# scatola di mitraglia: un cono di pallette, micidiale entro cento metri
 		for i in 46:
 			var u:=(d+Vector3(randf()+randf()-1,(randf()+randf()-1)*.55,randf()+randf()-1)*.085).normalized()
-			g.fire(o,u,who,0,.8)
+			g.palle.append([o,u,who,.8])
 	else:
 		shell(o,d,"he",who,null,1.0 if c.small else 1.7,360.0 if c.small else 480.0,.42 if c.small else .74)
 	if who is Player:
@@ -300,7 +301,7 @@ func fire(c:Dictionary,who,spr:float)->bool:
 func get_out(c:Dictionary,p:Vector3)->void:
 	g.get_tree().create_timer(c.rl*.35,false).timeout.connect(func():
 		if is_instance_valid(c.n):
-			g.fx.casing(p,Vector3(rnd(-.6,.6),1.2,rnd(-.6,.6)),2.6 if c.small else 5.5)
+			g.fx.casing(p,Vector3(rnd(-.6,.6),1.2,rnd(-.6,.6)),2.6 if c.small else 5.5,true)
 			g.snd.play("metal",p,.35,.8,5)
 			g.snd.play("bolt",p,.6,.62,6))
 func blast_muzzle(o:Vector3,d:Vector3,k:float,own:bool)->void:
@@ -348,7 +349,7 @@ func _shells(dt:float)->void:
 					g.snd.play("gren",p,1.0,1.1,18)
 					q.damage(s.dmg,p,s.own)
 			else:
-				g.boom(p.x,p.z,s.pw,s.own if s.own is Player or s.own is Sol else null)
+				g.boom(p.x,p.z,s.pw,s.own if s.own is Player or s.own is Sol else null,-1.0,p.y+.2)
 		fly[i]=fly[-1]
 		fly.pop_back()
 # esplosione vicina: il pezzo si rovescia
@@ -365,11 +366,51 @@ func _smash(c:Dictionary)->void:
 	lost(c)
 	if g.pl.seat is Dictionary and is_same(g.pl.seat,c):
 		g.pl.leave_seat()
-	c.n.rotation+=Vector3(rnd(-.3,.1),rnd(-.4,.4),rnd(.35,.8)*signf(randf()-.5))
-	c.n.position.y=g.w.h(c.x,c.gz)-(.05 if c.small else -.12)
+	_relitto(c)
 	for q in c.n.find_children("*","GeometryInstance3D",true,false):
 		q.set_instance_shader_parameter("burnt",.75)
+		var tw:Tween=q.create_tween()
+		tw.tween_method(func(x:float): q.set_instance_shader_parameter("brace",x),1.0,0.0,rnd(18,30))
 	g.fx.explode(c.n.position+Vector3(0,.5,0),.6,0,true)
 	g.snd.play("bong",c.n.position,1.2,.9,14)
 	if g.d_cam(c.n.position)<50:
 		g.ui.sub("Cannone distrutto")
+# il pezzo distrutto e' un corpo solido come gli altri: si rovescia, scivola nella buca, e se il suolo cede ricade
+func _relitto(c:Dictionary)->void:
+	var rb:=RigidBody3D.new()
+	var sh:=[]
+	var L:float=c.L
+	if c.small:
+		sh=[[Vector3(1.0,.24,.62) if c.type=="tak" else Vector3(.95,.20,1.0),Vector3(0,.13,0),Basis()],[Vector3(.60,.34,.10),Vector3(0,c.H+.02,.16),Basis()],[Vector3(.12,.14,L+.35),Vector3(0,c.H,L*.5-.18),Basis()]]
+		if c.type=="tak": sh.append([Vector3(.40,.08,1.1),Vector3(0,.16,-.60),Basis(Vector3.RIGHT,-.22)])
+	else:
+		sh=[[Vector3(.30,.16,2.5),Vector3(0,.34,-1.28),Basis(Vector3.RIGHT,-.18)],[Vector3(1.32,1.15,.10),Vector3(0,.90,.14),Basis()],[Vector3(.20,.22,L+.5),Vector3(0,c.H,L*.5-.25),Basis()]]
+		for s in [-1.0,1.0]:
+			var cs:=CollisionShape3D.new()
+			var cy:=CylinderShape3D.new()
+			cy.radius=.69
+			cy.height=.09
+			cs.shape=cy
+			cs.transform=Transform3D(Basis(Vector3.BACK,PI*.5),Vector3(s*.76,.69,0))
+			rb.add_child(cs)
+	for e in sh:
+		var cs:=CollisionShape3D.new()
+		var b:=BoxShape3D.new()
+		b.size=e[0]
+		cs.shape=b
+		cs.transform=Transform3D(e[2],e[1])
+		rb.add_child(cs)
+	rb.mass=110.0 if c.small else 1200.0
+	rb.set_meta("rel",true)
+	g.add_child(rb)
+	rb.global_transform=c.n.global_transform.orthonormalized()
+	c.n.reparent(rb,true)
+	c.rb=rb
+	var u:=signf(randf()-.5)
+	g._deb(rb,Vector3(rnd(-.5,.5),rnd(1.4,2.2),rnd(-.5,.5)),0.0,.95)
+	rb.physics_material_override.bounce=0.0
+	rb.angular_damp=.6
+	rb.angular_velocity=rb.global_basis*Vector3(rnd(-.7,.3),rnd(-.6,.6),u*rnd(1.3,2.6))
+	for a in [-2.4,2.4]:
+		var q:=rb.global_transform*Vector3(0,0,a)
+		g.w.need(q.x,q.z)

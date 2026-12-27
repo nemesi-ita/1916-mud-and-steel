@@ -16,7 +16,7 @@ uniform sampler2D tc : source_color, repeat_enable, filter_linear_mipmap_anisotr
 uniform sampler2D nc : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D mc3 : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform float chalk=0.0;uniform float grass=0.0;uniform float snow=0.0;uniform float wet=0.2;uniform float rain=0.0;
-uniform vec2 size=vec2(200.0,400.0);
+uniform vec2 size=vec2(200.0,400.0);uniform sampler2D pit : filter_linear, repeat_disable, hint_default_black;
 // 0 = come prima (bassa e media), 1 = rilievo, orme, fango lucido, sponde
 uniform int det=0;
 uniform sampler2D wlev : filter_linear, repeat_disable; // quota dell'acqua vicina, quanto pesa
@@ -63,8 +63,8 @@ void fragment(){
 	vec3 ch=vec3(.47,.435,.35)*(.45+.75*med);float cu=chalk*clamp(smoothstep(.02,.16,slope+med*.12-.05)*.8+sp.b*1.3+smoothstep(.5,.62,big)*.25,0.0,1.0)*(.45+.6*med);
 	a*=mix(1.15,.78,wet);a=mix(a*vec3(1.0,.93,.82),ch*(.45+a*1.8),cu*.85);
 	// erba o neve
-	float gr=grass*smoothstep(.30,.48,big*.6+med*.5)*smoothstep(.16,.05,slope)*(1.0-smoothstep(.1,.5,sp.r+sp.b));float sn=snow*1.6*smoothstep(.34,.56,med*.65+big*.55-slope*1.5+(hgt-.5)*.25)*(1.0-smoothstep(.05,.4,sp.r+sp.b*.6))*smoothstep(-.9,.2,low+.5);
-	float w=snow>.3?clamp(sn,0.0,1.0):gr;if(w>.01){vec3 b=texture(tb,p*.5).rgb;vec3 mb2=texture(mb,p*.5).rgb;float hb=smoothstep(-.15,.15,w-.5+(mb2.b-hgt)*.5)*step(.01,w);w=mix(w,hb,.7);if(snow>.3)b=vec3(.60,.64,.70)*(.72+.38*b);else b*=vec3(.80,.90,.52);a=mix(a,b,w);t=mix(t,un(texture(nb,p*.5).xyz),w);r=mix(r,snow>.3?.72:.92,w);ao=mix(ao,mb2.g,w);}
+	float gr=grass*smoothstep(.30,.48,big*.6+med*.5)*smoothstep(.16,.05,slope)*(1.0-smoothstep(.1,.5,sp.r+sp.b));if(grass>0.0)gr*=1.0-texture(pit,(p+size*.5+.5)/(size+1.0)).r;float sn=snow*1.6*smoothstep(.34,.56,med*.65+big*.55-slope*1.5+(hgt-.5)*.25)*(1.0-smoothstep(.05,.4,sp.r+sp.b*.6))*smoothstep(-.9,.2,low+.5);
+	float w=snow>.3?clamp(sn,0.0,1.0):gr;if(w>.01){vec3 b=texture(tb,p*.5).rgb;vec3 mb2=texture(mb,p*.5).rgb;float hb=smoothstep(-.15,.15,w-.5+(mb2.b-hgt)*.5)*step(.01,w);w=mix(w,hb,.7);if(snow>.3){float wv=n2(vec2(p.x*1.3+p.y*.5,p.y*5.5-p.x*1.7));b=vec3(.665,.680,.705)*(.70+.34*b)*(.90+.12*wv+.10*(med-.5));}else b*=vec3(.80,.90,.52);a=mix(a,b,w);t=mix(t,un(texture(nb,p*.5).xyz),w);r=mix(r,snow>.3?.74:.92,w);ao=mix(ao,mb2.g,w);}
 	// pareti scavate
 	// si guarda anche la faccia vera del triangolo: niente fango stirato sui tagli verticali
 	vec3 gn=normalize(cross(dFdx(wp),dFdy(wp)));float gs=1.0-abs(gn.y);float wl=max(smoothstep(.20,.46,slope),smoothstep(.24,.50,gs));if(wl>.01){vec3 an=abs(gn);vec2 wu=an.x>an.z?wp.zy:wp.xy;vec3 wt=texture(tw,wu*.5).rgb;wt=mix(mix(vec3(dot(wt,vec3(.33))),wt,.45)*vec3(.80,.70,.58),ch*(.5+wt),chalk*.75);a=mix(a,wt*mix(1.0,.55,wet*.7),wl);t=mix(t,un(texture(nw,wu*.5).xyz),wl);vec3 mm=texture(mw,wu*.5).rgb;r=mix(r,mm.r,wl);ao=mix(ao,mm.g,wl);}
@@ -77,7 +77,7 @@ void fragment(){
 		vec2 wq=texture(wlev,vec2(p.x/size.x+.5,p.y/size.y+.5)).rg;float bank=wq.g*smoothstep(.30,.02,wp.y-wq.r+(med-.5)*.16);
 		// chiazze asciutte e bagnate, un velo d'acqua negli incavi della grana
 		float W=clamp(wet*.75+wt2*.7+(med-.5)*1.1+(big-.5)*.5-.12,0.0,1.0)*smoothstep(.05,.3,wet);W=max(W,bank)*(1.0-w*.85);
-		vec4 bo=vec4(0.0);if(dst<11.0&&slope<.12&&wl<.05){bo=boot(p,.80*smoothstep(.34,.52,n2(p*.21+61.0)))*smoothstep(11.0,7.0,dst)*(1.0-pud);t.xy+=vec2(bo.x,-bo.y);cav*=1.0-.55*bo.z;pb*=1.0-bo.z;}
+		vec4 bo=vec4(0.0);if(dst<11.0&&slope<.12&&wl<.05){bo=boot(p,.80*smoothstep(.34,.52,n2(p*.21+61.0)))*smoothstep(11.0,7.0,dst)*(1.0-pud);t.xy+=vec2(bo.x,-bo.y)*mix(1.0,.72,w);cav*=1.0-.55*bo.z;a=mix(a,a*mix(vec3(1.0),vec3(.60,.64,.72),bo.z),w);pb*=1.0-bo.z;}
 		float film=smoothstep(.0,.16,W*.74-hgt+bo.z*.30*W);film*=1.0-smoothstep(.10,.34,slope);
 		a*=mix(1.14,.60,W);a*=1.0+bo.w*.12;r=mix(r,mix(.92,.46,W),.7*(1.0-w));r=mix(r,.13,film*.85);t.xy*=1.0-film*.62;
 	}

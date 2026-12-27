@@ -482,7 +482,79 @@ static func _cross(f:Forge,c:Vector3,n:Vector3,R:float)->void:
 			f.quad(o-t*(R*.11+g),o+t*(R*.11+g),o+d*k+t*(R*.40+g*.6),o+d*k-t*(R*.40+g*.6),n)
 	f.col=old
 # --- CANNONI. {"n":affusto,"arm":parte che si punta,"H":altezza,"mz":volata,...}
+# obici pesanti: 6 pollici 26 cwt (senza scudo, freno sopra la canna), 155 C Schneider e 15 cm sFH 13 (scudo, slitta sotto la canna)
+static func howitzer(type:String,sc:Dictionary)->Dictionary:
+	var D:Dictionary={"h6":{"R":.70,"L":1.62,"r":.108,"H":1.22,"c":Color(.100,.098,.045,1),"n":"Obice da 6 pollici 26 cwt","sp":12,"w":.82},"c155":{"R":.665,"L":1.58,"r":.106,"H":1.18,"c":Color(.115,.145,.165,1),"n":"155 C Mle 1915 Schneider","sp":12,"w":.76},"sfh13":{"R":.62,"L":1.66,"r":.104,"H":1.14,"c":Color(.095,.108,.084,1),"n":"15 cm sFH 13","sp":12,"w":.74}}[type]
+	var n:=Node3D.new()
+	var m:=mat(0,sc,.55)
+	var f:=Forge.new()
+	var g:=Forge.new()
+	var arm:=Node3D.new()
+	n.add_child(arm)
+	var W2:float=D.w
+	var R2:float=D.R
+	var pc:Color=D.c
+	for s in [-1.0,1.0]: f.wheel(Vector3(s*W2,R2,0),R2,.13,D.sp)
+	f.col=pc
+	f.tube(Vector3(-W2,R2,0),Vector3(W2,R2,0),.055,.055,12)
+	# affusto a cassa: due fiancate chiodate che si stringono verso il vomere
+	for s in [-1.0,1.0]:
+		var a:=Vector3(s*.27,R2+.10,.35)
+		var b:=Vector3(s*.17,.24,-3.55)
+		var l:=a.distance_to(b)
+		var bs:=Basis.looking_at((a-b).normalized(),Vector3.UP)
+		f.box((a+b)*.5,Vector3(.045,.34,l),bs)
+		f.box((a+b)*.5+Vector3(0,.17,0),Vector3(.10,.022,l),bs)
+		f.box((a+b)*.5-Vector3(0,.17,0),Vector3(.10,.022,l),bs)
+		f.rivets(a+Vector3(s*.028,.02,0),b+Vector3(s*.028,.02,0),.16,Vector3(s,0,0))
+		# orecchioniere
+		f.prism(PackedVector2Array([Vector2(-.42,R2),Vector2(.34,R2),Vector2(.16,D.H+.10),Vector2(-.14,D.H+.10)]),s*.235,s*.275)
+	for i in 5: f.box(Vector3(0,lerpf(R2,.26,(i+1)/6.0),-.3-i*.62),Vector3(.42-.03*i,.05,.12))
+	f.box(Vector3(0,.16,-3.62),Vector3(.95,.42,.045),Basis(Vector3.RIGHT,.30))
+	f.tube(Vector3(0,.34,-3.65),Vector3(0,.42,-4.05),.035,.03,10)
+	f.tube(Vector3(-.42,.46,-3.35),Vector3(.42,.46,-3.35),.022,.022,8)
+	# volantini di alzo e direzione, cannocchiale panoramico sulla sua colonnetta
+	for e in [[Vector3(-.40,.86,-.28),.17],[Vector3(.40,.80,-.42),.15]]:
+		var c0:Vector3=e[0]
+		for i in 14:
+			var a:=i*TAU/14
+			var b:=(i+1)*TAU/14
+			f.tube(c0+Vector3(0,cos(a),sin(a))*e[1],c0+Vector3(0,cos(b),sin(b))*e[1],.010,.010,6,false)
+		for i in 4: f.tube(c0,c0+Vector3(0,cos(i*PI*.5),sin(i*PI*.5))*e[1],.007,.007,5,false)
+		f.tube(c0,Vector3(signf(c0.x)*.27,c0.y,c0.z),.013,.013,8)
+	f.col=Color(.07,.07,.066,0)
+	f.tube(Vector3(-.36,D.H+.02,-.10),Vector3(-.36,D.H+.34,-.10),.020,.018,10)
+	f.tube(Vector3(-.36,D.H+.34,-.16),Vector3(-.36,D.H+.34,-.02),.026,.026,12)
+	f.tube(Vector3(-.36,D.H+.28,-.12),Vector3(-.36,D.H+.24,-.27),.014,.018,10)
+	f.col=pc
+	if type!="h6":
+		for s in [-1.0,1.0]:
+			var S:=[Vector3(s*.17,.70,.30),Vector3(s*.70,.70,.26),Vector3(s*.70,1.50,.12),Vector3(s*.17,1.72,.08)]
+			f.quad(S[0],S[1],S[2],S[3],Vector3(0,.12,1).normalized())
+			f.frame(S,Vector3(0,.12,1),.14,.04)
+			f.quad(Vector3(s*.17,.30,.36),Vector3(s*.66,.30,.36),Vector3(s*.66,.68,.30),Vector3(s*.17,.68,.30),Vector3(0,.15,1).normalized())
+	mi(n,f,m)
+	arm.position.y=D.H
+	g.col=pc
+	barrel(g,D.L,D.r,.55)
+	g.tube(Vector3(0,0,-.62),Vector3(0,0,.12),D.r*1.42,D.r*1.30,18)
+	if type=="h6":
+		for e in [[-.085,.20,.046],[.085,.20,.046],[0.0,.245,.052]]: g.tube(Vector3(e[0],e[1],-.45),Vector3(e[0],e[1],1.10),e[2],e[2],12)
+		g.box(Vector3(0,.18,.95),Vector3(.30,.13,.07))
+		g.box(Vector3(0,.18,-.40),Vector3(.30,.13,.07))
+	else:
+		g.box(Vector3(0,-.20,.32),Vector3(.30,.20,1.75))
+		g.box(Vector3(0,-.12,1.05),Vector3(.27,.07,.16))
+		for s in [-1.0,1.0]: g.rivets(Vector3(s*.155,-.20,-.5),Vector3(s*.155,-.20,1.15),.13,Vector3(s,0,0))
+	g.col=Color(.065,.065,.062,0)
+	if type=="sfh13": g.box(Vector3(0,0,-.70),Vector3(.33,.34,.34))
+	else:
+		g.tube(Vector3(0,0,-.78),Vector3(0,0,-.60),D.r*1.30,D.r*1.42,18)
+		g.tube(Vector3(.10,0,-.80),Vector3(.26,.12,-.84),.016,.020,8)
+	mi(arm,g,m)
+	return {"n":n,"arm":arm,"H":D.H,"L":D.L,"snd":"c77","rl":12.0,"at":false,"name":D.n,"sy":.60,"back":1.4}
 static func cannon(type:String,sc:Dictionary)->Dictionary:
+	if type in ["h6","c155","sfh13"]: return howitzer(type,sc)
 	var r:=Node3D.new()
 	var m:=mat(0,sc,.55)
 	var f:=Forge.new()

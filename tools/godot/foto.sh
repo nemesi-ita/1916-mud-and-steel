@@ -2,7 +2,8 @@
 # Inquadrature di confronto: tools/godot/foto.sh NN_fase [qualita] [solo_gruppo]
 cd "$(dirname "$0")/../.."; O="$(cygpath -m "$PWD")/_confronto/$1/"; mkdir -p "_confronto/$1"; Q=${2:-alta}; K=$3
 G="${GODOT:-/c/Users/$USERNAME/Downloads/Godot_v4.8-stable_win64.exe/Godot_v4.8-stable_win64_console.exe}"
-g(){ local n=$1; shift; [ -n "$K" ] && [ "$K" != "$n" ] && return; timeout 85 "$G" --path godot --position -3000,0 --audio-driver Dummy res://dev/test.tscn -- "$O" win:1920,1080 q:$Q "$@" 2>&1 | grep -A1 -E "SCRIPT ERROR|SHADER ERROR|Parse Error" | head -4; }
+. tools/godot/nascosto.sh
+g(){ local n=$1; shift; [ -n "$K" ] && [ "$K" != "$n" ] && return; timeout 85 "$G" --path "$PROJ" --audio-driver Dummy res://dev/test.tscn -- "$O" win:1920,1080 q:$Q "$@" 2>&1 | grep -A1 -E "SCRIPT ERROR|SHADER ERROR|Parse Error" | head -4; }
 g uk cls:fante go:somme_uk run:still w:3 run:view,20,60,1.7,3.0,-.04,65 w:1.6 shot:uk_1_larga run:view,6,L1,1.62,1.57,-.06,66 w:1 shot:uk_2_trincea run:view,-12,50,1.6,2.5,-.03,55 run:mates w:1 shot:uk_3_soldati &
 g de cls:fante go:somme_de run:still w:3 run:view,10,40,1.7,3.3,-.04,65 w:1.6 shot:de_1_larga run:view,-14,L1,1.62,1.57,-.05,66 w:1 shot:de_2_trincea run:view,22,30,1.6,2.8,-.03,55 run:mates w:1 shot:de_3_soldati &
 wait

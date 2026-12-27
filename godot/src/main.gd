@@ -1,7 +1,8 @@
 extends Node
 # Menu, impostazioni, interfaccia e ciclo delle partite
 const SCN:=[["somme_uk","La Somme","Impero britannico","1° luglio 1916, ore 7:30. Bosco di Thiepval, il primo assalto."],["somme_de","La Somme","Impero tedesco","1° luglio, sera. Schwaben Redoubt, il contrattacco."],["verdun_de","Verdun","Impero tedesco","21 febbraio 1916. Bosco di Caures, neve e fanteria d’assalto."],["verdun_fr","Verdun","Repubblica francese","24 ottobre 1916. Douaumont, fango e nebbia."]]
-const QS:={"bassa":{"i":0,"splat":2048,"grass":7000,"att":24,"def":13,"lod":.6,"scale":.67,"part":.45,"dead":.6,"rag":22,"deb":45,"taa":false,"msaa":0},"media":{"i":1,"splat":4096,"grass":18000,"att":34,"def":17,"lod":.8,"scale":.8,"part":.75,"dead":1.0,"rag":34,"deb":80,"taa":true,"msaa":0},"alta":{"i":2,"splat":4096,"grass":36000,"att":44,"def":20,"lod":1.2,"scale":.87,"part":1.3,"dead":1.0,"rag":52,"deb":150,"taa":true,"msaa":0},"massima":{"i":3,"splat":4096,"grass":46000,"att":52,"def":22,"lod":1.7,"scale":.87,"part":1.6,"dead":1.6,"rag":80,"deb":210,"taa":true,"msaa":0},"cinema":{"i":3,"splat":4096,"grass":64000,"att":52,"def":22,"lod":2.2,"scale":1.0,"fsr":true,"part":1.6,"dead":1.6,"rag":80,"deb":210,"taa":true,"msaa":0,"cin":true}}
+const DIF:={"somme_uk":"Impero tedesco","somme_de":"Impero britannico","verdun_de":"Repubblica francese","verdun_fr":"Impero tedesco"}
+const QS:={"bassa":{"i":0,"splat":2048,"grass":7000,"att":24,"def":13,"lod":.6,"scale":.67,"part":.45,"dead":.6,"rag":90,"deb":45,"taa":false,"msaa":0},"media":{"i":1,"splat":4096,"grass":18000,"att":34,"def":17,"lod":.8,"scale":.8,"part":.75,"dead":1.0,"rag":140,"deb":80,"taa":true,"msaa":0},"alta":{"i":2,"splat":4096,"grass":36000,"att":44,"def":20,"lod":1.2,"scale":.87,"part":1.3,"dead":1.0,"rag":190,"deb":150,"taa":true,"msaa":0},"massima":{"i":3,"splat":4096,"grass":46000,"att":52,"def":22,"lod":1.7,"scale":.87,"part":1.6,"dead":1.6,"rag":240,"deb":210,"taa":true,"msaa":0},"cinema":{"i":3,"splat":4096,"grass":64000,"att":52,"def":22,"lod":2.2,"scale":1.0,"fsr":true,"part":1.6,"dead":1.6,"rag":240,"deb":210,"taa":true,"msaa":0,"cin":true}}
 var g:Game
 var snd:Snd
 var qn:="alta"
@@ -29,6 +30,14 @@ var frozen:=false # nemici che non si muovono
 var tscale:=1.0
 var carri:=true # carri armati in campo
 var terza:=false # la propria morte vista da fuori
+var hudon:=true # scritte sullo schermo
+var salute:=0 # 0 quando serve, 1 sempre, 2 mai
+var meteo:=true # tempo che cambia
+var pioggia:=0 # 0 come quel giorno, 1 piove, 2 non piove mai
+var acqua:=true # cerchi e schizzi nelle pozze
+var noatt:=false # sviluppatore: comandante senza attese
+var hx:Control
+const Hudx:=preload("res://src/hudx.gd")
 var test:=false
 var epi:Control
 var vol:=1.0
@@ -46,6 +55,12 @@ func _ready()->void:
 	vol=Keys.cfg.get_value("gioco","vol",1.0)
 	carri=Keys.cfg.get_value("gioco","carri",true)
 	terza=Keys.cfg.get_value("gioco","terza",false)
+	hudon=Keys.cfg.get_value("gioco","hud",true)
+	salute=Keys.cfg.get_value("gioco","salute",0)
+	meteo=Keys.cfg.get_value("gioco","meteo",true)
+	var pi=Keys.cfg.get_value("gioco","pioggia",0)
+	pioggia=(0 if pi else 2) if pi is bool else int(pi)
+	acqua=Keys.cfg.get_value("gioco","acqua",true)
 	snd=Snd.new()
 	add_child(snd)
 	snd.process_mode=Node.PROCESS_MODE_PAUSABLE
@@ -126,6 +141,7 @@ func _screen(n:String)->VBoxContainer:
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg.theme=theme
 	ui.add_child(bg)
+	_sfondo(bg,n)
 	var sc:=ScrollContainer.new()
 	sc.set_anchors_preset(Control.PRESET_FULL_RECT)
 	sc.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
@@ -141,6 +157,32 @@ func _screen(n:String)->VBoxContainer:
 	bg.visible=false
 	scr[n]=bg
 	return v
+# dietro ai testi il fronte stesso, scurito dove si legge
+var bgt:Array[TextureRect]=[]
+func _sfondo(bg:Control,n:String)->void:
+	if n in ["pause","keys"]: return
+	var t:=TextureRect.new()
+	t.set_anchors_preset(Control.PRESET_FULL_RECT)
+	t.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	t.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	t.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	t.modulate=Color(.78,.76,.72)
+	bg.add_child(t)
+	if n=="menu": t.texture=load("res://res/menu_verdun_fr.webp")
+	else: bgt.append(t)
+	var g:=Gradient.new()
+	g.set_color(0,Color(.045,.042,.035,.90))
+	g.set_color(1,Color(.045,.042,.035,.42))
+	var gt:=GradientTexture2D.new()
+	gt.gradient=g
+	gt.fill_from=Vector2(.35,0)
+	gt.fill_to=Vector2(1,.15)
+	var v:=TextureRect.new()
+	v.texture=gt
+	v.set_anchors_preset(Control.PRESET_FULL_RECT)
+	v.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	v.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	bg.add_child(v)
 func row(p:Node)->HBoxContainer:
 	var h:=HBoxContainer.new()
 	h.add_theme_constant_override("separation",10)
@@ -157,18 +199,26 @@ func _screens()->void:
 	lab(v,"Non ci sono punti, medaglie o missioni. C’è una trincea davanti a voi: prendetela, poi svuotatela. Quando un uomo cade, tocca al successivo.",21)
 	var gr:=GridContainer.new()
 	gr.columns=2
-	gr.add_theme_constant_override("h_separation",16)
-	gr.add_theme_constant_override("v_separation",12)
+	gr.add_theme_constant_override("h_separation",28)
+	gr.add_theme_constant_override("v_separation",14)
 	v.add_child(gr)
+	# ogni campo si gioca da tutte e due le parti
 	for s in SCN:
-		var b:=btn(gr,"%s — %s\n%s"%[s[1],s[2],s[3]],func():brief(s[0]))
-		b.custom_minimum_size=Vector2(560,86)
-		b.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		var c:=VBoxContainer.new()
+		c.add_theme_constant_override("separation",5)
+		gr.add_child(c)
+		lab(c,"%s. %s"%[s[1],s[3]],18,Color("#d9d2c2"),560)
+		var h:=row(c)
+		for e in [[s[0],s[2],"attacca"],[s[0]+"_r",DIF[s[0]],"difende"]]:
+			var b:=btn(h,"%s\n%s"%[e[1],e[2]],func():brief(e[0]))
+			b.custom_minimum_size=Vector2(275,66)
 	var q:=row(v)
 	lab(q,"Grafica",20,DM,0)
 	for k in QS:
 		var b:=btn(q,k.capitalize(),func():qn=k;_save();_marks(),true)
 		b.set_meta("q",k)
+	var wq:=btn(q,"",func():acqua=not acqua;_save();_terzatext(),true)
+	wq.set_meta("opz","acqua")
 	var r:=row(v)
 	btn(r,"Comandi",func():_keys("menu"))
 	btn(r,"Schermo intero o finestra",func():var f:=DisplayServer.window_get_mode()==DisplayServer.WINDOW_MODE_FULLSCREEN;DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED if f else DisplayServer.WINDOW_MODE_FULLSCREEN);Keys.cfg.set_value("gioco","full",not f);Keys.save())
@@ -187,6 +237,8 @@ func _screens()->void:
 	L.car=btn(r,"",func():carri=not carri;_save();_cartext(),true)
 	L.car.custom_minimum_size.x=270
 	_terza(r)
+	r=row(v)
+	_opz(r)
 	L.cart=lab(v,"",18,DM,1140)
 	r=row(v)
 	L.go=btn(r,"Scendi in trincea",start)
@@ -198,13 +250,16 @@ func _screens()->void:
 	btn(r,"Comandi",func():_keys("pause"))
 	btn(r,"Abbandona il fronte",quit_)
 	_terza(r)
+	r=row(v)
+	_opz(r)
 	lab(v,"Sviluppatore",27,CR,0)
 	lab(v,"Scorciatoie per provare il gioco. Restano attive fino a quando le spegni.",18,DM)
 	var dv:=row(v)
 	L.god=btn(dv,"",func():god=not god;_devtext(),true)
 	L.ammo=btn(dv,"",func():ammo=not ammo;_devtext(),true)
 	L.froz=btn(dv,"",func():frozen=not frozen;_devtext(),true)
-	for b in [L.god,L.ammo,L.froz]:
+	L.noat=btn(dv,"",func():noatt=not noatt;_devtext(),true)
+	for b in [L.god,L.ammo,L.froz,L.noat]:
 		b.custom_minimum_size.x=250
 	var dv2:=row(v)
 	btn(dv2,"Rifornisci subito",func():
@@ -223,13 +278,17 @@ func _screens()->void:
 		if g:
 			g.dev_jump()
 			resume())
+	btn(dv2,"Cambia subito personaggio",func():
+		if g:
+			resume()
+			g.pl.cambia(cls,arm))
 	var dv3:=row(v)
 	lab(dv3,"Velocità del tempo",20,Color("#d9d2c2"),210)
 	for k in [1.0,2.0,4.0]:
 		var b:=btn(dv3,"×%d"%int(k),func():tscale=k;_devtext(),true)
 		b.set_meta("ts",k)
 	lab(v,"Il prossimo uomo",27,CR,0)
-	lab(v,"La scelta vale da quando tocca al soldato successivo.",18,DM)
+	lab(v,"La scelta vale da quando tocca al soldato successivo. Con “Cambia subito personaggio” ci passi adesso e il tuo uomo lo continua il gioco.",18,DM)
 	L.c2=VBoxContainer.new()
 	v.add_child(L.c2)
 	v=_screen("keys")
@@ -281,18 +340,18 @@ func _avvio()->void:
 		DirAccess.remove_absolute(p)
 func _save()->void:
 	_avvio()
-	for e in [["q",qn],["cls",cls],["arm",arm],["vol",vol],["carri",carri],["terza",terza]]:
+	for e in [["q",qn],["cls",cls],["arm",arm],["vol",vol],["carri",carri],["terza",terza],["hud",hudon],["salute",salute],["meteo",meteo],["pioggia",pioggia],["acqua",acqua]]:
 		Keys.cfg.set_value("gioco",e[0],e[1])
 	Keys.save()
 func _devtext()->void:
-	for e in [[L.god,"Immortalità",god],[L.ammo,"Munizioni infinite",ammo],[L.froz,"Nemici fermi",frozen]]:
+	for e in [[L.god,"Immortalità",god],[L.ammo,"Munizioni infinite",ammo],[L.froz,"Nemici fermi",frozen],[L.noat,"Comandante senza attese",noatt]]:
 		e[0].text="%s: %s"%[e[1],"sì" if e[2] else "no"]
 		e[0].set_pressed_no_signal(e[2])
 	for b in ui.find_children("*","Button",true,false):
 		if b.has_meta("ts"):
 			b.set_pressed_no_signal(is_equal_approx(b.get_meta("ts"),tscale))
 	Engine.time_scale=tscale
-	Engine.max_physics_steps_per_frame=maxi(8,int(tscale*5))
+	Engine.max_physics_steps_per_frame=maxi(4,int(tscale*4)) # dopo un intoppo il gioco rallenta un attimo invece di balbettare per un secondo
 	if g and god:
 		g.pl.hp=maxf(g.pl.hp,100.0)
 func _marks()->void:
@@ -301,7 +360,7 @@ func _marks()->void:
 			b.set_pressed_no_signal(b.get_meta("q")==qn)
 func _legend()->void:
 	var k:=Keys.key
-	L.leg.text="%s %s %s %s muoviti   ·   %s corri   ·   %s salta o scavalca   ·   %s accovacciati   ·   %s sdraiati (in corsa ti tuffi)   ·   %s / %s sporgiti   ·   %s spara   ·   %s mira   ·   %s ricarica   ·   %s baionetta   ·   %s coltello   ·   %s granata   ·   %s mitragliatrice   ·   %s fascia la ferita   ·   %s maschera antigas   ·   %s arrenditi (se sei sotto tiro)   ·   %s raccoglie armi e munizioni, usa cannoni e carri   ·   %s mostra dove sono le trincee   ·   %s carta del comandante   ·   %s artiglieria sul punto che guardi"%[k.call("fwd"),k.call("left"),k.call("back"),k.call("right"),k.call("run"),k.call("jump"),k.call("crouch"),k.call("prone"),k.call("leanl"),k.call("leanr"),k.call("fire"),k.call("aim"),k.call("reload"),k.call("melee"),k.call("knife"),k.call("nade"),k.call("use"),k.call("heal"),k.call("mask"),k.call("give"),k.call("use"),k.call("look"),k.call("map"),k.call("spot")]
+	L.leg.text="%s %s %s %s muoviti   ·   %s corri   ·   %s salta o scavalca   ·   %s accovacciati   ·   %s sdraiati (in corsa ti tuffi)   ·   %s / %s sporgiti   ·   %s spara   ·   %s mira   ·   %s ricarica (tenuto premuto: conta i colpi)   ·   %s baionetta (di corsa: carica)   ·   %s coltello   ·   %s granata   ·   %s mitragliatrice   ·   %s fascia la ferita   ·   %s maschera antigas   ·   %s arrenditi (se sei sotto tiro)   ·   %s raccoglie armi e munizioni, usa cannoni e carri   ·   %s mostra dove sono le trincee   ·   %s carta del comandante   ·   %s artiglieria sul punto che guardi"%[k.call("fwd"),k.call("left"),k.call("back"),k.call("right"),k.call("run"),k.call("jump"),k.call("crouch"),k.call("prone"),k.call("leanl"),k.call("leanr"),k.call("fire"),k.call("aim"),k.call("reload"),k.call("melee"),k.call("knife"),k.call("nade"),k.call("use"),k.call("heal"),k.call("mask"),k.call("give"),k.call("use"),k.call("look"),k.call("map"),k.call("spot")]
 func _classes()->void:
 	if not Cls.arms(cur.att.kit if not cur.is_empty() else "uk").has(arm):
 		arm="shotgun"
@@ -311,7 +370,7 @@ func _classes()->void:
 		var h:=row(box)
 		for k in Cls.C:
 			var b:=btn(h,"%s\n%s"%[Cls.C[k].n,Cls.C[k].d],func():cls=k;_pick(),true)
-			b.custom_minimum_size=Vector2(228,152)
+			b.custom_minimum_size=Vector2(212,176)
 			b.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 			b.set_pressed_no_signal(k==cls)
 		if cls=="assalto":
@@ -341,7 +400,37 @@ func _terza(p:Node)->void:
 		_save()
 		_terzatext())
 	_terzatext()
+# scelte della partita: scritte, salute, tempo
+func _opz(p:Node)->void:
+	for e in [["hud",func():hudon=not hudon],["salute",func():salute=(salute+1)%3],["meteo",func():meteo=not meteo],["pioggia",func():pioggia=(pioggia+1)%3],["acqua",func():acqua=not acqua]]:
+		var f:Callable=e[1]
+		var b:=btn(p,"",func():pass,true)
+		b.custom_minimum_size.x=285
+		b.set_meta("opz",e[0])
+		b.pressed.connect(func():
+			f.call()
+			_save()
+			_terzatext())
+	_terzatext()
 func _terzatext()->void:
+	for b in ui.find_children("*","Button",true,false):
+		if b.has_meta("opz"):
+			match b.get_meta("opz"):
+				"hud":
+					b.text="Scritte sullo schermo: %s"%("sì" if hudon else "no")
+					b.set_pressed_no_signal(hudon)
+				"salute":
+					b.text="Barra della salute: %s"%["quando serve","sempre","mai"][salute]
+					b.set_pressed_no_signal(salute!=2)
+				"meteo":
+					b.text="Tempo che cambia: %s"%("sì" if meteo else "no")
+					b.set_pressed_no_signal(meteo)
+				"pioggia":
+					b.text="Pioggia: %s"%["come quel giorno","sì","no"][pioggia]
+					b.set_pressed_no_signal(pioggia!=2)
+				"acqua":
+					b.text="Acqua mossa: %s"%("sì" if acqua else "no")
+					b.set_pressed_no_signal(acqua)
 	for b in ui.find_children("*","Button",true,false):
 		if b.has_meta("terza"):
 			b.text="La tua morte: %s"%("vista da fuori" if terza else "dai tuoi occhi")
@@ -353,10 +442,8 @@ func _pick()->void:
 		g.pl.set_class(cls,arm)
 func brief(id:String)->void:
 	sid=id
-	var f:=FileAccess.open("res://data/%s.world"%id,FileAccess.READ)
-	var hl:=f.get_32()
-	f.get_32()
-	cur=JSON.parse_string(f.get_buffer(hl).get_string_from_utf8()).sc
+	for t in bgt: t.texture=load("res://res/menu_%s.webp"%World.base(id))
+	cur=World.scheda(id)
 	L.bh.text=cur.battle
 	L.bs.text="%s, ore %d:%02d. %s."%[cur.date,cur.time[0],cur.time[1],cur.place]
 	L.bt.text="\n".join(cur.brief)
@@ -364,14 +451,33 @@ func brief(id:String)->void:
 	_cartext()
 	show_("brief")
 func start()->void:
+	tot={}
+	vr=0
 	show_("load")
 	await get_tree().process_frame
 	await get_tree().process_frame
+	await _monta(sid)
+	g.zero=g.t+30
+	g.gas.plan()
+	snd.master(vol*.9,1.0)
+	fade=0
+	fadeT=1
+	resume()
+	if cls=="comandante": hint("Il tuo rifugio è qui accanto, con telefono e periscopio. %s apre la carta, %s guarda i pezzi che sparano, %s mostra cosa battere."%[Keys.key("map"),Keys.key("pezzo"),Keys.key("look")],12)
+	elif g.rov: hint("Attaccano fra trenta secondi: prendi posto al parapetto. %s %s %s %s per muoverti, %s per accovacciarti, %s mostra dov’è la trincea da tenere."%[Keys.key("fwd"),Keys.key("left"),Keys.key("back"),Keys.key("right"),Keys.key("crouch"),Keys.key("look")],12)
+	else: hint("Attendi il fischio. %s %s %s %s per muoverti, %s per correre, %s per accovacciarti, %s per sdraiarti."%[Keys.key("fwd"),Keys.key("left"),Keys.key("back"),Keys.key("right"),Keys.key("run"),Keys.key("crouch"),Keys.key("prone")],12)
+# carica un campo di battaglia (quello del fronte o una delle trincee nuove) e lo prepara, senza farlo partire
+func _monta(campo:String)->void:
 	_drop()
+	# il campo di prima deve essere sparito davvero: le sonde dei riflessi hanno venti posti in tutto
+	await get_tree().process_frame
+	await get_tree().process_frame
 	var q:Dictionary=QS[qn]
 	var vp:=get_viewport()
 	vp.scaling_3d_mode=Viewport.SCALING_3D_MODE_FSR2 if q.taa and (q.scale<1 or q.get("fsr",false)) else (Viewport.SCALING_3D_MODE_FSR if q.scale<1 else Viewport.SCALING_3D_MODE_BILINEAR)
 	vp.scaling_3d_scale=q.scale
+	# quanti punti di errore si accettano prima di usare un modello piu' leggero
+	vp.mesh_lod_threshold=[3.0,2.0,1.6,1.3][q.i] if not q.get("cin",false) else 1.0
 	vp.use_taa=q.taa and q.scale>=1 and not q.get("fsr",false)
 	# FSR2 e' gia' nitido: meno ripasso finale
 	pm.set_shader_parameter("sharp",.55 if vp.use_taa or not q.taa else .28)
@@ -380,7 +486,7 @@ func start()->void:
 	g.process_mode=Node.PROCESS_MODE_PAUSABLE
 	add_child(g)
 	move_child(g,0)
-	g.setup(sid,q.i,q,snd,self,cls,arm)
+	g.setup(campo,q.i,q,snd,self,cls,arm)
 	pm.set_shader_parameter("tint",Vector3(cur.look.tint[0],cur.look.tint[1],cur.look.tint[2]))
 	post.visible=true
 	snd.start(cur.get("weather","")=="drizzle")
@@ -391,14 +497,116 @@ func start()->void:
 	while ta<1.6 or ta<6 and Engine.get_frames_per_second()<18:
 		await get_tree().process_frame
 		ta+=get_process_delta_time()
+# --- fine della battaglia: la trincea si ricostruisce, poi si decide se combattere ancora da li' o chiudere
+var vr:=0 # quale tracciato: 0 quello storico, 1 e 2 scavati di nuovo sullo stesso terreno
+var tot:={} # somma delle battaglie di questo scenario
+var buio:ColorRect
+var bul:Label
+var scelta:Control
+var lavori:=false
+func _velo(a:float,sec:float)->void:
+	if buio==null:
+		buio=ColorRect.new()
+		buio.color=Color(0,0,0,0)
+		buio.set_anchors_preset(Control.PRESET_FULL_RECT)
+		buio.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		buio.theme=theme
+		ui.add_child(buio)
+		bul=lab(buio,"",24,DM,0)
+		bul.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bul.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		bul.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	buio.visible=true
+	ui.move_child(buio,-1)
+	var tw:=create_tween()
+	tw.tween_property(buio,"color:a",a,sec)
+	await tw.finished
+	if a<=0.0: buio.visible=false
+func nuova()->void:
+	if lavori or g==null or g.over!=1: return
+	lavori=true
+	var persa:bool=g.lostg
+	_somma()
+	snd.master(.02,1.0)
+	paused=true
+	g.pl.key={}
+	hud.visible=false
+	await _velo(1.0,1.3)
+	bul.text="Si scava per tutta la notte…"
+	var chi:Dictionary=g.pl.id if g.pl.alive else {}
+	vr=(vr+1)%3
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await _monta(sid if vr==0 or not FileAccess.file_exists("res://data/%s_%d.world"%[World.base(sid),vr]) else "%s_%d"%[sid,vr])
+	if not chi.is_empty(): g.pl.id=chi
+	# finche' non si sceglie nessuno esce dalla trincea
+	g.zero=g.t+1e6
+	fade=1
+	fadeT=1
+	hud.visible=false
+	_scelta(persa)
+	bul.text=""
+	snd.master(vol*.55,1.5)
+	await _velo(0.0,1.8)
+	lavori=false
+func _scelta(persa:bool)->void:
+	if scelta==null:
+		scelta=PanelContainer.new()
+		scelta.theme=theme
+		var st:=StyleBoxFlat.new()
+		st.bg_color=Color(.03,.028,.024,.82)
+		st.set_content_margin_all(26)
+		scelta.add_theme_stylebox_override("panel",st)
+		scelta.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+		scelta.grow_horizontal=Control.GROW_DIRECTION_BOTH
+		scelta.grow_vertical=Control.GROW_DIRECTION_BEGIN
+		scelta.offset_bottom=-46
+		ui.add_child(scelta)
+		var v:=VBoxContainer.new()
+		v.add_theme_constant_override("separation",14)
+		scelta.add_child(v)
+		L.sct=lab(v,"",38,CR,0)
+		L.scs=lab(v,"",20,DM,860)
+		var r:=row(v)
+		L.sc1=btn(r,"",_da_qui)
+		btn(r,"Concludi lo scenario",_concludi)
+	L.sct.text="La nuova trincea è pronta"
+	L.scs.text="Avete arretrato e scavato una linea nuova. Il nemico si è fermato di fronte e ha fatto lo stesso." if persa else "La linea conquistata è stata scavata di nuovo e rinforzata. Più avanti il nemico si è trincerato un’altra volta."
+	L.sc1.text="Inizia da qui (%s)"%Keys.key("use")
+	scelta.visible=true
+	ui.move_child(scelta,-1)
+	if buio: ui.move_child(buio,-1)
+	if not test: Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
+func _da_qui()->void:
+	if scelta==null or not scelta.visible or g==null: return
+	scelta.visible=false
 	g.zero=g.t+30
 	g.gas.plan()
 	snd.master(vol*.9,1.0)
-	fade=0
-	fadeT=1
 	resume()
-	hint("Attendi il fischio. %s %s %s %s per muoverti, %s per correre, %s per accovacciarti, %s per sdraiarti."%[Keys.key("fwd"),Keys.key("left"),Keys.key("back"),Keys.key("right"),Keys.key("run"),Keys.key("crouch"),Keys.key("prone")],12)
+	g.pl.gate=.4
+	who(g.pl.id,true)
+	hint("Attaccano di nuovo. Hai trenta secondi." if g.rov else "Un’altra battaglia, un altro fischio. Hai trenta secondi.",8)
+func _concludi()->void:
+	if scelta!=null: scelta.visible=false
+	_chiudi()
+# somma i conti della battaglia appena finita
+func _somma()->void:
+	if tot.is_empty(): tot={"n":0,"vinte":0,"lost":0,"killed":0,"presi":0,"fucilati":0,"fallen":[]}
+	tot.n+=1
+	tot.vinte+=int(not g.lostg)
+	tot.persa=g.lostg
+	tot.terza=g.w.ln.has(-3)
+	tot.lost+=g.lost
+	tot.killed+=g.killed
+	tot.presi+=g.um.presi[0]
+	tot.fucilati+=g.um.fucilati[0]
+	tot.fallen.append_array(g.fallen)
+	tot.vivo="%s, %d anni. Vivo, per ora"%[g.pl.id.n,g.pl.id.a] if g.pl.alive else ""
 func _drop()->void:
+	if ocu: optic(null)
+	for q in hud.get_children(): if q.get("z") is Object: q.queue_free()
+	if scelta!=null: scelta.visible=false
 	if g:
 		g.queue_free()
 		g=null
@@ -461,6 +669,12 @@ func _hud()->void:
 	mk.call("sub",26,Control.PRESET_CENTER_BOTTOM,Vector2(0,-170),1)
 	mk.call("hint",19,Control.PRESET_CENTER_BOTTOM,Vector2(0,-90),1)
 	mk.call("pr",21,Control.PRESET_CENTER,Vector2(0,110),1)
+	hx=Hudx.new()
+	hx.ui=self
+	hx.ft=theme.default_font
+	hx.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hx.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	hud.add_child(hx)
 	epi=ColorRect.new()
 	epi.color=Color("#060505")
 	epi.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -486,6 +700,57 @@ func _hud()->void:
 	btn(v,"Manda avanti il prossimo uomo (o premi Salta)",func():
 		if g and not g.pl.alive and g.pl.dead_shown:
 			g.pl._respawn())
+# oculare del periscopio: campo tondo, reticolo in millesimi, dati del punto al centro
+class Oculare extends Control:
+	var p=null
+	var ft:Font
+	func _draw()->void:
+		if p==null: return
+		var s:=size
+		var R:=s.y*.46
+		var c:=s*.5
+		draw_arc(c,R+s.x*.5,0,TAU,128,Color(.008,.008,.007),s.x)
+		draw_arc(c,R,0,TAU,96,Color(.02,.02,.018),6,true)
+		draw_arc(c,R*.985,0,TAU,96,Color(0,0,0,.35),R*.05,true)
+		var ink:=Color(.03,.03,.025,.9)
+		var fov:float=deg_to_rad(p.g.cam.fov)
+		var mil:=s.y/(fov*1000.0) # pixel per millesimo
+		draw_line(c-Vector2(R*.9,0),c-Vector2(8,0),ink,1.4,true)
+		draw_line(c+Vector2(8,0),c+Vector2(R*.9,0),ink,1.4,true)
+		draw_line(c-Vector2(0,R*.9),c-Vector2(0,8),ink,1.4,true)
+		draw_line(c+Vector2(0,8),c+Vector2(0,R*.9),ink,1.4,true)
+		for i in range(-10,11):
+			if i==0: continue
+			var x:=i*5*mil
+			if absf(x)>R*.88: continue
+			var l:=10.0 if i%2==0 else 5.0
+			draw_line(c+Vector2(x,-l),c+Vector2(x,l),ink,1.4,true)
+			draw_line(c+Vector2(-l,x),c+Vector2(l,x),ink,1.4,true)
+			if i%2==0: draw_string(ft,c+Vector2(x-9,26),str(absi(i*5)),HORIZONTAL_ALIGNMENT_LEFT,-1,13,ink)
+		var g=p.g
+		var o:Vector3=g.cam.global_position
+		var d:Vector3=-g.cam.global_basis.z
+		var q:float=g.w.ground_ray(o,d,420)
+		var cr:=Color("#e9e1cd")
+		var t:Dictionary=Cmd.T[g.cm.sel]
+		var x0:=c.x+R+34
+		draw_string(ft,Vector2(x0,c.y-70),"%s"%t.n,HORIZONTAL_ALIGNMENT_LEFT,s.x-x0-10,19,cr)
+		draw_string(ft,Vector2(x0,c.y-46),"colpi rimasti alla batteria: %d"%g.cm.left(0,g.cm.sel),HORIZONTAL_ALIGNMENT_LEFT,s.x-x0-10,15,Color("#a0967f"))
+		draw_string(ft,Vector2(x0,c.y-14),"distanza %s"%("—" if q<0 else "%d m"%roundi(q)),HORIZONTAL_ALIGNMENT_LEFT,-1,17,cr)
+		if q>0: draw_string(ft,Vector2(x0,c.y+10),"quadrato %s"%Cmd._grid(o.x+d.x*q,o.z+d.z*q),HORIZONTAL_ALIGNMENT_LEFT,-1,17,cr)
+		if g.cm.wait[0]>0 and not g.ui.noatt: draw_string(ft,Vector2(x0,c.y+40),"linea occupata: %d s"%ceili(g.cm.wait[0]),HORIZONTAL_ALIGNMENT_LEFT,-1,15,Color("#d8663a"))
+var ocu:Oculare=null
+func optic(p)->void:
+	if ocu==null:
+		ocu=Oculare.new()
+		ocu.set_anchors_preset(Control.PRESET_FULL_RECT)
+		ocu.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		ocu.ft=theme.default_font
+		hud.add_child(ocu)
+		hud.move_child(ocu,0)
+	ocu.p=p
+	ocu.visible=p!=null
+	if p!=null: ocu.queue_redraw()
 # --- chiamate dal gioco
 func sub(t:String,big:=false)->void:
 	L.sub.text=t
@@ -524,19 +789,28 @@ const LOST:={"somme_uk":"Qui i tedeschi hanno ripreso tutto. Andò così anche n
 "somme_de":"Qui i britannici hanno ripreso tutto. Nella realtà la ridotta tornò tedesca quella notte e resistette fino a ottobre.",
 "verdun_de":"Qui i cacciatori hanno ripreso tutto. Nella realtà gli uomini di Driant contrattaccarono e ripresero qualche posto, ma il bosco cadde il giorno dopo.",
 "verdun_fr":"Qui i tedeschi hanno ripreso tutto. Nella realtà, attorno a Douaumont, i loro contrattacchi dei giorni seguenti furono respinti e il forte rimase francese."}
+func _presi()->String:
+	var t:=""
+	if tot.presi>0: t+="Prigionieri fatti: %d. "%tot.presi
+	if tot.fucilati>0: t+="Uccisi dopo che si erano arresi: %d."%tot.fucilati
+	return t
 func end()->void:
+	_somma()
+	_chiudi()
+func _chiudi()->void:
 	paused=true
 	get_tree().paused=true
 	hud.visible=false
 	L.ah.text="%s, %s"%[cur.battle,cur.date]
-	L.at.text="La trincea è perduta" if g.lostg else ("Tre linee prese" if g.w.ln.has(-3) else "Due linee prese e tenute")
+	L.at.text="La trincea è perduta" if tot.persa else ("Tre linee prese" if tot.terza else "Due linee prese e tenute")
+	if tot.n>1: L.ah.text+=". Battaglie combattute: %d, vinte: %d"%[tot.n,tot.vinte]
 	var t:=[]
-	for f in g.fallen.slice(-14):
+	for f in tot.fallen.slice(-14):
 		t.append("%s, %d anni. %s alle %s"%[f.n,f.a,f.get("how","Ucciso"),f.t])
-	t.append("%s, %d anni. Vivo, per ora"%[g.pl.id.n,g.pl.id.a])
+	if tot.vivo!="": t.append(tot.vivo)
 	L.names.text="\n".join(t)
-	L.tot.text="Attorno a te, in questi pochi metri: %d caduti fra i tuoi, %d fra i loro."%[g.lost,g.killed]
-	L.af.text="\n".join(cur.after) if not g.lostg else LOST.get(cur.id,"")
+	L.tot.text="Attorno a te, in questi pochi metri: %d caduti fra i tuoi, %d fra i loro. %s"%[tot.lost,tot.killed,_presi()]
+	L.af.text="\n".join(cur.after) if not tot.persa else cur.get("persa",LOST.get(cur.id,""))
 	show_("after")
 	snd.master(.12,1)
 # --- comandi
@@ -578,14 +852,20 @@ func _input(e:InputEvent)->void:
 		elif not paused:
 			pause()
 		return
+	if scelta!=null and scelta.visible and not lavori and e.is_pressed() and not e.is_echo() and Keys.action(Keys.code(e))=="use" and Keys.map.use!="M1":
+		_da_qui()
+		return
 	if g==null or paused:
+		return
+	if g.over==1 and g.ot>2.5 and e.is_pressed() and Keys.action(Keys.code(e))=="use":
+		nuova()
 		return
 	if e is InputEventMouseMotion and (Input.mouse_mode==Input.MOUSE_MODE_CAPTURED or test):
 		var p:=g.pl
 		if p.sheet!=null:
 			p.sheet.move(e.relative*Keys.sens)
 			return
-		var k:=.0021*(1-.45*p.ads)*Keys.sens*(.7 if p.mg!=null else 1.0)*(.38 if p.szoom else 1.0)
+		var k:=.0021*(1-.45*p.ads)*Keys.sens*(.7 if p.mg!=null and not p.guarda else 1.0)*(.38 if p.szoom and p.peri==null else 1.0)*(.22 if p.chg>0 else 1.0)*((.10 if p.szoom else .2) if p.peri!=null and not p.guarda else 1.0)
 		var d:Vector2=e.relative*k
 		p.yaw-=d.x
 		p.dyaw+=d.x
@@ -594,11 +874,21 @@ func _input(e:InputEvent)->void:
 		return
 	if e is InputEventKey and e.echo:
 		return
+	if e is InputEventMouseButton and g.pl.sheet!=null and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+		if e.pressed: g.pl.sheet.zoom(1.0 if e.button_index==MOUSE_BUTTON_WHEEL_UP else -1.0)
+		return
 	if e is InputEventKey and e.pressed and g.pl.sheet!=null and e.keycode in [KEY_1,KEY_2,KEY_3]:
 		g.cm.sel=e.keycode-KEY_1
 		return
 	var a:=Keys.action(Keys.code(e))
 	if a=="":
+		return
+	if a=="hud":
+		if e.is_pressed():
+			hudon=not hudon
+			_save()
+			_terzatext()
+			sub("Scritte sullo schermo: %s"%("sì" if hudon else "no"))
 		return
 	# chi e' morto o sta entrando in scena non accumula comandi
 	if not g.pl.alive:
@@ -613,6 +903,8 @@ func _input(e:InputEvent)->void:
 		g.pl.input(a)
 	elif a=="nade":
 		g.pl.held=false
+	elif a in ["reload","use"]:
+		g.pl.input_up(a)
 func _notification(n:int)->void:
 	if n==NOTIFICATION_APPLICATION_FOCUS_OUT and g and not paused and not test:
 		pause()
@@ -625,6 +917,16 @@ func _process(dt:float)->void:
 	var fu:=.22 if p.outside() else 1.0
 	for e in [["hurt",smoothstep(75,10,p.hp)*.85 if p.alive else (.42+.5*pow(p.dy.t/p.dy.max,2) if p.dy!=null else minf(1,.7+p.deadT*.1))*fu],["shock",p.shock*fu],["supp",p.supp],["dirt",p.dirt if fu==1.0 else 0.0],["lens",p.lens if fu==1.0 else 0.0],["seed",randf()],["heat",1.0 if p.burn>0 else 0.0],["mask",p.maskT],["gas",clampf(p.gasd*.42+(p.gasc*.35 if not p.mask else 0.0),0,1) if p.alive or p.dy!=null else 0.0],["fade",fade if p.alive else maxf(fade,1-maxf(0,p.deadT-2.6)/1.8)]]:
 		pm.set_shader_parameter(e[0],e[1])
+	# pioggia e neve sull'immagine finale: solo all'aperto e con gli occhi del soldato
+	var ap:=1.0-clampf(g.env["in"]*3.0,0,1)
+	pm.set_shader_parameter("piova",g.mt.v.p*ap)
+	pm.set_shader_parameter("neve",g.mt.v.v*ap)
+	pm.set_shader_parameter("vento",g.mt.v.w)
+	var cr3:Vector3=g.cam.rotation
+	pm.set_shader_parameter("testa",Vector2(-cr3.y*1.1,-cr3.x*1.1))
+	var fc:=Color(cur.look.fog)
+	var lu:=clampf(float(g.mt.v.b)*(.98 if g.mt.v.v>.05 else .80),.35,1.0)
+	pm.set_shader_parameter("tprec",Vector3(fc.r,fc.g,fc.b).lerp(Vector3.ONE,.35 if g.mt.v.v<.05 else .75)*lu)
 	if paused:
 		return
 	var h:=p.hud()
@@ -636,7 +938,16 @@ func _process(dt:float)->void:
 	L.os.text=g.obj[1]
 	L.pr.text=p.prompt.replace("% per",Keys.key("use")+" per") if p.prompt!=null else ""
 	for k in ["am","wn","nd","ck"]:
-		L[k].visible=p.alive
+		L[k].visible=hudon and p.alive and p.peri==null and not p.guarda and p.sheet==null and not (p.bt!=null and p.bt.sit and k!="ck")
+	for k in ["ot","os","id","hint"]: L[k].visible=hudon
+	# la carta e la batteria hanno le loro scritte
+	for k in ["ot","os"]: L[k].visible=hudon and p.sheet==null and not (p.guarda and p.oss.seg!=null)
+	L.pr.visible=p.sheet==null and not p.guarda
+	if g.over==1 and g.ot>2.5:
+		L.pr.text="%s per ricostruire la trincea"%Keys.key("use")
+		L.pr.visible=true
+	if p.guarda: L.id.visible=false
+	if ocu and ocu.visible and (p.peri==null or p.guarda or not p.alive): optic(null)
 	subT-=dt
 	hintT-=dt
 	idT-=dt

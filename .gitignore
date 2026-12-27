@@ -3,3 +3,13 @@ _confronto/
 node_modules/
 godot/.godot/
 godot/override.cfg
+
+# godot-mcp (clone di terze parti, si ricompila con npm install && npm run build)
+tools/godot-mcp/
+
+# copia usa e getta per le prove nascoste
+build/prove/
+
+# impostazioni di questo computer e file di passaggio
+.mcp.json
+build/tmp/

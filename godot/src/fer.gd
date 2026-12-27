@@ -43,8 +43,10 @@ func refill(all:=false)->void:
 		medic(best)
 # --- un colpo su un uomo vivo
 func wound(s:Sol,bn:int,p:Vector3,d:Vector3,pw:float)->void:
-	var v:=d*rnd(.7,1.9)*pw+Vector3(0,rnd(0,.4),0)+Vector3(s.dx,0,s.dz)*s.sp*.7
-	var imp:=d*rnd(35,70)*pw
+	# una pallottola di fucile porta una decina di newton al secondo: su ottanta chili non sposta nessuno. Il corpo cade
+	# per il proprio peso, e chi correva cade in avanti con la velocita' che aveva
+	var v:=d*rnd(.12,.34)*pw+Vector3(s.dx,0,s.dz)*s.sp*.85
+	var imp:=d*rnd(8,14)*pw
 	if bn==2:
 		_head(s,p,d,pw,v)
 	elif bn==1:
@@ -55,20 +57,37 @@ func wound(s:Sol,bn:int,p:Vector3,d:Vector3,pw:float)->void:
 		_limb(s,bn,p,d,pw,v,imp)
 # testa: morte immediata, sempre
 func _head(s:Sol,p:Vector3,d:Vector3,pw:float,v:Vector3)->void:
+	g.kill(s,v*.6,0,capo(s.b,p,d,1),2,d*7*pw)
+# un colpo alla testa, da vivo o da morto. I primi due aprono il cranio e scoprono il cervello, dal terzo la testa scoppia.
+# n = quanti colpi valgono insieme (i pallettoni a bruciapelo). Restituisce le parti da togliere
+func capo(b:SBody,p:Vector3,d:Vector3,n:int)->int:
+	if b.hide>>2&1: return 0
+	b.hh+=n
 	var h:=0
-	if randf()<.42*pw:
+	if b.hh>=3:
+		h=1<<2|1<<13|SBody.SKULL
+		var c:Vector3=b.bone(SBody.HEAD)*Vector3(0,.09,.01)
+		g.fx.gore(c,30,6)
+		g.fx.blood(c,d+Vector3(0,.5,0),4)
+		g.snd.play("gore",c,1.15,1,8)
+		g.snd.play("bone",c,1.0,.85,7)
+		g._cranio(c,d*2.6,5)
+		g._cervello(b,c,d*2.2,.5)
+		g._chunk(c,3,d*2.0)
+		for i in 3: g.w.stain(c.x+rnd(-.6,.6),c.z+rnd(-.6,.6),rnd(.4,.9),0,.85)
+	elif b.hh==2 or randf()<.5:
 		h=SBody.SKULL|1<<13
+		if not (b.hide&SBody.SKULL): g._cranio(p,d*2.2,1+b.hh)
 		g.fx.gore(p,14,4.5)
 		g.fx.blood(p,d+Vector3(0,.3,0),3.4)
 		g.snd.play("gore",p,.9,1,6)
-		g._chunk(p,3,d*3)
+		g._cervello(b,p,d*2.0,.25)
 	else:
 		# foro d'uscita sulla nuca, piu' largo di quello d'entrata
-		s.b.wound(SBody.HEAD,p+d*.13,rnd(.11,.16))
+		b.wound(SBody.HEAD,p+d*.13,rnd(.11,.16))
 		g.fx.blood(p+d*.12,d,2.6)
-		if randf()<.6:
-			g._helmet_off(s,d*2.5+Vector3(0,2.5,0))
-	g.kill(s,v*.6,0,h,2,d*24)
+		if randf()<.6: h=1<<13
+	return h&~b.hide
 # torace: sputa sangue, i polmoni si riempiono
 func _chest(s:Sol,p:Vector3,d:Vector3,pw:float,v:Vector3,imp:Vector3)->void:
 	s.b.wound(SBody.CHEST,p+d*.22,rnd(.13,.2)*pw)
@@ -126,7 +145,7 @@ func _limb(s:Sol,bn:int,p:Vector3,d:Vector3,pw:float,v:Vector3,imp:Vector3)->voi
 			if s.hp<=0:
 				g.kill(s,v,rnd(10,40),0,bn,imp*.5)
 			else:
-				g.knock(s,v+Vector3(0,.5,0),rnd(1,2.4))
+				g.knock(s,v+Vector3(0,.12,0),rnd(1,2.4))
 	else:
 		s.hp-=24
 		s.acc_+=.6
@@ -137,7 +156,7 @@ func _limb(s:Sol,bn:int,p:Vector3,d:Vector3,pw:float,v:Vector3,imp:Vector3)->voi
 		if s.hp<=0:
 			g.kill(s,v,rnd(10,40),0,bn,imp*.5)
 		elif randf()<.45:
-			g.knock(s,v+Vector3(0,.5,0),rnd(.7,1.8))
+			g.knock(s,v+Vector3(0,.12,0),rnd(.7,1.8))
 # strappa un arto e lacera anche quello che gli sta attaccato; boom = scoppia invece di volare via intero
 func tear(s,bn:int,p:Vector3,d:Vector3,burst:=false)->int:
 	var h:=0
@@ -189,7 +208,7 @@ func dying(r:Dictionary,dt:float)->void:
 				r.b.maim(h&~r.b.hide)
 				g.rag.append(r)
 				g._chunk(p,5,Vector3(0,3,0))
-				g.boom(c.x,c.z,.48,null,170)
+				g.boom(c.x,c.z,.48,null,170,c.y)
 			else:
 				g.snd.play("pis",p,.9,1.0,16)
 				var hd:Vector3=r.b.bone(SBody.HEAD)*Vector3(0,.12,.02)
@@ -297,7 +316,7 @@ func medic(s:Sol)->void:
 		cross=ImageTexture.create_from_image(im)
 	var m:=StandardMaterial3D.new()
 	m.albedo_texture=cross
-	m.uv1_scale=Vector3(3,1,1)
+	m.uv1_scale=Vector3(3,2,1) # i fianchi del cilindro usano mezza immagine
 	m.roughness=.95
 	m.cull_mode=BaseMaterial3D.CULL_DISABLED
 	for e in [["uparmL",SBody.UPL,SBody.LOL],["uparmR",SBody.UPR,SBody.LOR]]:
@@ -321,7 +340,7 @@ func medic(s:Sol)->void:
 	var h:=BoneAttachment3D.new()
 	h.bone_name="hips"
 	s.b.sk.add_child(h)
-	var k:Node3D=load("res://models/aidkit.glb").instantiate()
+	var k:Node3D=World.scn("aidkit").instantiate()
 	k.scale=Vector3.ONE*.62
 	k.rotation=Vector3(0,PI*.5,0)
 	k.position=Vector3(.235,-.10,-.02)
@@ -340,7 +359,7 @@ func _pick(s:Sol):
 	var b=null
 	var bd:=60.0
 	for r in g.rag:
-		if r.team==s.team and r.agony>3 and not r.old and not r.has("stable") and not r.has("end") and r.burn<=0 and (not r.has("by") or is_same(r.by,s) or r.by.hp<=0 or not is_same(r.by.pat,r)):
+		if r.team==s.team and r.agony>3 and not r.old and not r.has("stable") and not r.has("end") and r.burn<=0 and not r.has("ust") and (not r.has("by") or is_same(r.by,s) or r.by.hp<=0 or not is_same(r.by.pat,r)):
 			var c:Vector3=r.b.bone(0).origin
 			var d:=Vector2(c.x-s.x,c.z-s.z).length()
 			if r.has("pl"):
@@ -363,7 +382,7 @@ func _hop(s:Sol,r:Dictionary,c:Vector3,d:float,dt:float)->bool:
 		s.z=lerpf(h[1].y,h[2].y,k)
 		if k>=1: s.remove_meta("hop")
 		return true
-	if not is_same(s.get_meta("hr",null),r.b) or d<float(s.get_meta("hd",1e9))-.6:
+	if not s.has_meta("hr") or not is_same(s.get_meta("hr"),r.b) or d<float(s.get_meta("hd",1e9))-.6:
 		s.set_meta("hr",r.b)
 		s.set_meta("hd",d)
 		s.set_meta("hs",0.0)
@@ -510,4 +529,4 @@ func dying_blast(r)->void:
 			g._gib(r.b,l,Vector3(rnd(-3,3),rnd(3,6),rnd(-3,3)))
 	r.b.maim(h)
 	g._chunk(c,6,Vector3(0,3,0))
-	g.boom(c.x,c.z,.48,null,190)
+	g.boom(c.x,c.z,.48,null,190,c.y)
